@@ -8,12 +8,17 @@
    data/captures/probe_cam<i>.jpg.
 
 Run with the media-cog env:
-    D:\\miniconda3\\envs\\media-cog\\python.exe check_env.py [--max-index 5]
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/check_env.py [--max-index 5]
 """
 import argparse
 import importlib
-import os
+import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
+
+from team import ROOT  # noqa: E402
 
 PACKAGES = ["numpy", "cv2", "torch", "torchvision", "transformers", "open_clip", "PIL", "pymycobot"]
 
@@ -59,8 +64,9 @@ def detect_markers(cv2, img):
 def probe_cameras(max_index, out_dir):
     import cv2
 
+    from team.camera import write_jpg
+
     print("== cameras (OpenCV, CAP_DSHOW)")
-    os.makedirs(out_dir, exist_ok=True)
     for i in range(max_index):
         cap = cv2.VideoCapture(i, cv2.CAP_DSHOW)
         if not cap.isOpened():
@@ -92,8 +98,7 @@ def probe_cameras(max_index, out_dir):
                 print(f"    markers {dname}: ids={ids} centers(px)={centers}")
             # Only frames that see the board are saved, so the laptop's
             # front camera never writes pictures of people to disk.
-            path = os.path.join(out_dir, f"probe_cam{i}.jpg")
-            cv2.imwrite(path, frame)
+            path = write_jpg(Path(out_dir) / f"probe_cam{i}.jpg", frame)
             print(f"    saved -> {path}")
         else:
             print("    markers: none found (frame not saved)")
@@ -102,7 +107,7 @@ def probe_cameras(max_index, out_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-index", type=int, default=5)
-    ap.add_argument("--out", default=os.path.join("data", "captures"))
+    ap.add_argument("--out", default=str(ROOT / "data" / "captures"))
     args = ap.parse_args()
     check_imports()
     probe_cameras(args.max_index, args.out)

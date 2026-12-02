@@ -8,14 +8,18 @@ The arm does not move. Watch/listen to the pump while it runs; put a finger
 over the suction cup during the ON phase to feel the vacuum.
 
 Run with the media-cog env (arm on external power, Transponder > USB UART):
-    D:\\miniconda3\\envs\\media-cog\\python.exe test_pump.py [--port COM13] [--on 3] [--cycles 2]
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/test_pump.py [--port COM13] [--on 3] [--cycles 2]
 """
 import argparse
+import sys
 import time
+from pathlib import Path
 
-from pymycobot import MyCobot280
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from local_config import resolve_port
+from pymycobot import MyCobot280  # noqa: E402
+
+from team.config import resolve_port  # noqa: E402
 
 T0 = time.time()
 

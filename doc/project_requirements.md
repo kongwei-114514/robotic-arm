@@ -1,6 +1,6 @@
 # 课程大作业要求（媒体与认知 2026）
 
-> 来源：`Project_media_cog2026.pdf`（"A Brief Introduction for the Course Project"，2026/09/14，共 22 页）
+> 来源：[`references/Project_media_cog2026.pdf`](references/Project_media_cog2026.pdf)（"A Brief Introduction for the Course Project"，2026/09/14，共 22 页）；机械臂部分的补充材料是 [`references/Project_team.pdf`](references/Project_team.pdf)
 > 整理日期：2026-12-02
 > 本文按原 PDF 的结构整理成文字。标 **【注】** 的是结合我们实际设备补充的说明，不是原文内容。
 

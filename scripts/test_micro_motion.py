@@ -5,16 +5,20 @@ there, then sends it back. At the end the whole arm returns to the pose it
 started in.
 
 Run with the media-cog env (arm on external power, Transponder > USB UART):
-    D:\\miniconda3\\envs\\media-cog\\python.exe test_micro_motion.py [--port COM13] [--delta 5] [--speed 20] [--yes]
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/test_micro_motion.py [--port COM13] [--delta 5] [--speed 20] [--yes]
 
 Press Ctrl+C at any time to stop the arm.
 """
 import argparse
+import sys
 import time
+from pathlib import Path
 
-from pymycobot import MyCobot280
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from local_config import resolve_port
+from pymycobot import MyCobot280  # noqa: E402
+
+from team.config import resolve_port  # noqa: E402
 
 TOL = 2.0  # degrees: close enough to count as "reached"
 TIMEOUT = 8.0  # seconds to wait for each move

@@ -1,17 +1,20 @@
 """Read-only connection test for the myCobot 280 M5.
 
-Run with the media-cog env:
-    D:\\miniconda3\\envs\\media-cog\\python.exe test_connection.py [PORT]
+Run with the media-cog env from the repo root:
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/test_connection.py [PORT]
 
 The arm must be on external power and in Transponder > USB UART mode.
 Nothing here moves the arm or changes its settings.
 """
 import sys
 import time
+from pathlib import Path
 
-from pymycobot import MyCobot280
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from local_config import resolve_port
+from pymycobot import MyCobot280  # noqa: E402
+
+from team.config import resolve_port  # noqa: E402
 
 PORT = resolve_port(sys.argv[1] if len(sys.argv) > 1 else None)
 BAUD = 115200

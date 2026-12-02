@@ -19,7 +19,7 @@
 | Python 环境 | conda 环境 **media-cog**：`D:\miniconda3\envs\media-cog\python.exe` |
 | 控制库 | `pymycobot 4.0.7`，类名 `MyCobot280` |
 | 俯视摄像头 | 两个 "H264 USB Camera"（双目，都俯拍工作台），OpenCV 编号 **2**（VID_32E4，画面居中）和 **1**；最高 1920×1080@30 MJPEG；定位码 DICT_6X6_50 |
-| 测试脚本 | `test_connection.py`（只读）、`test_micro_motion.py`（每个关节微动 5°）、`test_pump.py`（吸泵开关）、`reset_arm.py`（回零位，实测约 6 秒） |
+| 测试脚本（在 `scripts/` 下） | `test_connection.py`（只读）、`test_micro_motion.py`（每个关节微动 5°）、`test_pump.py`（吸泵开关）、`reset_arm.py`（回零位，实测约 6 秒）、`arm_cli.py`（单步控制与示教） |
 
 ### 本机设置不进仓库
 
@@ -27,7 +27,7 @@
 
 - 新电脑第一次使用时，把 `config/local.example.toml` 复制成 `config/local.toml`，按自己电脑的情况填写。
 - 不填也可以：脚本会**自动识别**机械臂的串口（CH9102 / CP2104 芯片）。
-- 优先级：命令行的 `--port` > `config/local.toml` > 自动识别。实现见 `local_config.py`。
+- 优先级：命令行的 `--port` > `config/local.toml` > 自动识别。实现见 `team/config.py`。
 - 本文档里写的 COM13、摄像头编号 2、`D:\miniconda3` 路径、代理端口等，都是**本文作者那台电脑**的情况，仅供参考。
 
 `.gitignore` 还忽略了：摄像头采集的图片（`data/captures/`）、运行输出（`runs/`、`logs/`、`*.log`）、模型权重（`models/`、`*.pt`、`*.safetensors` 等）、Python 缓存、编辑器和 Claude Code 的个人设置、`.env`。
@@ -35,15 +35,15 @@
 最常用的两条命令（在项目根目录下运行）：
 
 ```powershell
-D:\miniconda3\envs\media-cog\python.exe test_connection.py
-D:\miniconda3\envs\media-cog\python.exe test_micro_motion.py --delta 5 --speed 20
+D:\miniconda3\envs\media-cog\python.exe scripts/test_connection.py
+D:\miniconda3\envs\media-cog\python.exe scripts/test_micro_motion.py --delta 5 --speed 20
 ```
 
-（串口取自 `config/local.toml`，没有这个文件时自动识别；也可以在命令后面加 `--port COMx` 手动指定。`test_connection.py` 直接把串口写在后面，比如 `test_connection.py COM5`。）
+（串口取自 `config/local.toml`，没有这个文件时自动识别；也可以在命令后面加 `--port COMx` 手动指定。`test_connection.py` 直接把串口写在后面，比如 `scripts/test_connection.py COM5`。）
 
 ---
 
-## 2. 任务背景（摘自 `Project_team.pdf`）
+## 2. 任务背景（摘自 `doc/references/Project_team.pdf`）
 
 - 用文字提示（如 "a photo of a dog"）从工作台上若干方块中识别出唯一目标，用吸泵吸起，放进对应的垃圾桶。识别部分用开放词汇方法（CLIP 等），测试时会出现没见过的类别。
 - 方块是固定尺寸的立方体，按一定朝向摆放。
@@ -59,7 +59,7 @@ D:\miniconda3\envs\media-cog\python.exe test_micro_motion.py --delta 5 --speed 2
 | 部件 | 位置 | 说明 |
 |---|---|---|
 | M5Stack Basic | 底座，带屏幕和 3 个按键 | 芯片 ESP32-D0WDQ6-V3，16MB Flash，MAC `b0:b2:1c:c3:e7:94`。负责菜单和 USB 转发 |
-| M5 Atom | 机械臂末端 | 直接控制 6 个舵机 |
+| M5 Atom | 机械臂末端 | 直接控制 6 个舵机。**实测（2026-12-02）：Atom 和 J5、J6 靠 Atom 自己的 Type-C 口供电**：拔掉这根线，Atom 立刻断开、J5/J6 变软。这根线只需要供电（接电脑、充电头都行），不需要和电脑传数据 |
 | 外接电源 | 底座圆口 | **8–12V 5A**。只插 USB 时屏幕也会亮，但 Atom 和舵机不上电 |
 | 吸泵 | 灰色盒子，用杜邦线接到 Basic 侧面引脚 | 由 Basic 的 GPIO 控制，见 3.4 |
 
@@ -85,8 +85,11 @@ D:\miniconda3\envs\media-cog\python.exe test_micro_motion.py --delta 5 --speed 2
 
 低电平 = 打开。2026-12-02 用 `test_pump.py` 跑了两轮"开 3 秒 → 关 + 泄压 1 秒"，**现场确认吸泵按命令启停**。
 
+- **没有压力或真空传感器**：泵和阀只有输出信号，没有信号回传，所以无法直接知道有没有吸住。替代办法见 [teaching_calibration.md](teaching_calibration.md) 第 5 节。
+- 吸附头在 2026-12-02 被戳歪了，使用前要检查。
+
 ```powershell
-D:\miniconda3\envs\media-cog\python.exe test_pump.py --port COM13 --on 3 --cycles 2
+D:\miniconda3\envs\media-cog\python.exe scripts/test_pump.py --on 3 --cycles 2
 ```
 
 引脚定义：
@@ -107,7 +110,7 @@ Basic 没有运行固件时（比如烧录失败黑屏），控制引脚没被�
 | 端口 | 设备 | 用途 |
 |---|---|---|
 | **COM13** | USB-Enhanced-SERIAL **CH9102**（VID_1A86 PID_55D4） | **Basic，日常控制和烧录 Basic 都用这个** |
-| COM14 | USB Serial Port（FTDI VID_0403 PID_6001） | 推测是末端 Atom 的 Type-C 口，烧 Atom 时用（未单独确认） |
+| COM14 | USB Serial Port（FTDI VID_0403 PID_6001） | 末端 Atom 的 Type-C 口（2026-12-02 拔线确认）。只在烧 Atom 固件时需要数据连接；平时这根线只给 Atom 供电，COM14 不出现也没关系 |
 | COM11 / COM12 | 蓝牙虚拟串口 | 与机械臂无关 |
 
 - CH9102 驱动：WCH CH343SER **v1.4（2021-04）**，版本较旧，高速烧录不稳定（见第 5 节）。如果以后还要用 MyStudio 烧录，建议去 wch.cn 下载最新的 CH343SER 驱动。
@@ -120,8 +123,8 @@ Basic 没有运行固件时（比如烧录失败黑屏），控制引脚没被�
 
 1. 插上底座外接电源，机械臂自动开机，显示 miniRoboFlow 主菜单。
 2. 用按键（DOWN / UP / OK）选择 **Transponder → USB UART**。
-3. 测试页显示 `Atom: ok` 即可。如果显示 `no`，先检查外接电源。
-4. 用 Type-C → USB-A 线连接电脑，运行 `test_connection.py` 确认能读到数据。
+3. 测试页显示 `Atom: ok` 即可。如果显示 `no`，先检查外接电源，再检查 **Atom 的 Type-C 线有没有接上 USB 电源**（Atom 和 J5、J6 靠它供电）。
+4. 用 Type-C → USB-A 线连接电脑，运行 `scripts/test_connection.py` 确认能读到数据。
 
 ---
 
@@ -184,7 +187,7 @@ MyStudio 对 myCobot280 Atom v6.5 及以上的固件，用 115200 波特率，�
 | transformers | 5.25.0 |
 | open_clip_torch | 4.2.2 |
 
-以上库都在 2026-12-02 装好；还**没有下载任何模型权重**。环境检查运行 `check_env.py`。
+以上库都在 2026-12-02 装好；还**没有下载任何模型权重**。环境检查运行 `scripts/check_env.py`。
 
 - 系统里直接敲 `python` 会跳到 Microsoft Store，**一定要用 media-cog 环境的完整路径**，或者先 `conda activate media-cog`。
 - **pip 装包的坑：**
@@ -230,8 +233,9 @@ mc.stop()                              # 急停
 | **2** | H264 USB Camera，**VID_32E4** | 1 | 俯视工作台，Camera Zone 基本在画面中央（见下图） |
 | 3 | OBS Virtual Camera | — | 占位图，与项目无关 |
 
-- **编号可能会变**：插拔设备或重启后，OpenCV 的编号顺序不保证不变。程序里不要写死编号，最好启动时检查画面里能不能找到 ArUco 定位码来自动识别。`check_env.py` 就是这样做的，而且只保存能看到定位码的画面。
-- **ArUco 定位码**：码表是 **DICT_6X6_50**（6X6_1000 也能识别出来）。左上角的定位码 **ID = 2**；在编号 2 的画面里，中心约在像素 (802, 471)。右下角的那个码被方块和线缆挡住了，这次没检测到，ID 未知。
+- **编号可能会变**：插拔设备或重启后，OpenCV 的编号顺序不保证不变。程序里不要写死编号，最好启动时检查画面里能不能找到 ArUco 定位码来自动识别。`scripts/check_env.py` 就是这样做的，而且只保存能看到定位码的画面。**实测中途也会变**：同一个编号有时会拿到 OBS 虚拟摄像头或黑屏，所以 `team/camera.py` 的 `grab_board` 会校验**每一帧**（见 [lessons_learned.md](lessons_learned.md)）。
+- **中文路径**：仓库在 `D:\course\媒体与认知\...` 下，`cv2.imwrite`、`cv2.imread` 遇到非 ASCII 路径会**悄悄失败**，必须用 `team/camera.py` 里的 `write_jpg` 和 `imread_unicode`。
+- **ArUco 定位码**：码表是 **DICT_6X6_50**（6X6_1000 也能识别出来）。左上角的定位码 **ID = 2**，在编号 2 的画面里中心约在像素 (802, 471)；右下角的定位码 **ID = 1**，中心约在 (1207, 916)（2026-12-02 晚理线后测得）。
 
 **俯视摄像头画面**（1920×1080，2026-12-02）：
 
@@ -239,7 +243,7 @@ mc.stop()                              # 急停
 
 - 画面里是 Camera Zone（木色底板），两个 ArUco 定位码分别在图像左上和右下。左边是 Bin A，右边是 Bin C / Bin D，左上是 Loading Area。机械臂和吸管从图像**下边**进来。
 - 观察到的问题：
-  - 右下角的定位码被吸管和杜邦线挡住了一部分，可能影响检测，建议理线。
+  - 右下角的定位码被吸管和杜邦线挡住了一部分，可能影响检测，建议理线。（2026-12-02 晚已理线，两个码都能检测到）
   - 白色区域略过曝，方块表面有反光，指导书也提到了镜面反光问题。
   - 靠近图像下边的那一排就是"红色区域"，不要在那里放目标。
 - **OpenCV 的摄像头编号和 dshow 的设备号不一样**（见上表），用 `cv2.VideoCapture(i, cv2.CAP_DSHOW)` 时以画面为准。
@@ -257,7 +261,7 @@ ffmpeg -hide_banner -y -f dshow -video_device_number 1 -i "video=H264 USB Camera
 
 ## 8. 测试脚本与结果
 
-### 8.1 `test_connection.py`（只读，不会让机械臂动）
+### 8.1 `scripts/test_connection.py`（只读，不会让机械臂动）
 
 依次读取：Atom 是否连接、Atom 固件版本、舵机是否上电、关节角、末端坐标。2026-12-02 的结果：
 
@@ -271,7 +275,7 @@ End coords [x,y,z,rx,ry,rz]    [42.7, -75.0, 259.6, 121.08, -0.76, 94.42]
 
 另外读到 `get_basic_version() = 2.4`、`get_modify_version() = 4`。
 
-### 8.2 `test_micro_motion.py`（会让机械臂动）
+### 8.2 `scripts/test_micro_motion.py`（会让机械臂动）
 
 每个关节单独动 `--delta` 度（默认 5，上限 10），速度 `--speed`（默认 20，上限 40）。到位后退回，最后整体回到起始姿态。靠近限位的关节会自动反方向动；按 Ctrl+C 会调用 `stop()` 急停，然后回到起始姿态。
 
@@ -293,10 +297,11 @@ End coords [x,y,z,rx,ry,rz]    [42.7, -75.0, 259.6, 121.08, -0.76, 94.42]
 - [ ] **J4 在 135° 附近不跟手**：往 140° 只能到约 136.4°，往 130° 能到 132.0°，舵机状态和错误码都是 0。更像是机械阻力（管线拉紧或负载），不像舵机故障。需要检查 J4 附近的吸管和线缆。抓取用的姿态一般不会用到这么大的 J4 角度。
 - [x] 在 media-cog 中安装 opencv-python、torch（CPU）、transformers、open_clip（2026-12-02）。
 - [x] 确认 VID_05A3 那个摄像头：它也俯拍工作台，和 VID_32E4 是一对双目（2026-12-02）。
-- [ ] 右下角定位码的 ID：理开线缆、挪开方块后再检测一次。
+- [x] 右下角定位码的 ID = 1（2026-12-02 晚，理线后）。
 - [x] 实测吸泵开关（3.4 节的 GPIO 命令）：2026-12-02 确认可用。
 - [ ] 实测吸泵吸起方块的效果：需要多大吸附时间，抬升过程中会不会掉。
-- [ ] 手眼标定：用两个 ArUco 定位码建立"图像像素 → 机械臂坐标"的映射。
+- [ ] **吸附头校正**：2026-12-02 第一次自主抓取时被戳歪，需要扶正或更换（见 [lessons_learned.md](lessons_learned.md)）。
+- [ ] 相机标定：按 [teaching_calibration.md](teaching_calibration.md) 的方法，用 LED 自动标定建立"像素 → 机械臂坐标"的映射，再手动示教各处高度。
 - [ ] （可选）更新 CH9102 驱动，以后用 MyStudio 高速烧录才不会失败。
 
 ---
@@ -305,7 +310,7 @@ End coords [x,y,z,rx,ry,rz]    [42.7, -75.0, 259.6, 121.08, -0.76, 94.42]
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| 测试页 `Atom: no` | 先检查底座**外接电源**；再断电重启，重新进入 Transponder → USB UART；还不行再考虑 Atom 固件 |
+| 测试页 `Atom: no`，或者 J5、J6 突然变软、程序报 Atom not connected | 先检查 **Atom 的 Type-C 线**（Atom 和 J5、J6 靠它供电，2026-12-02 拔线时出现过）和底座**外接电源**；再断电重启，重新进入 Transponder → USB UART；还不行再考虑 Atom 固件 |
 | MyStudio 烧录报 `Timed out waiting for packet header` / `FlashID=0x0` | 921600 高速通信不稳定（CH9102 驱动旧）。改用 5.4 节的 115200 手动烧录，或更新驱动 |
 | 烧录失败后屏幕黑屏 | 固件只写了一部分，不是硬件坏了。重新完整烧录一次即可 |
 | 吸泵一直空转 | Basic 没在运行固件，控制引脚没被拉到"关"。先拔吸泵线；固件正常后用 `set_basic_output(5, 1)` 关闭 |

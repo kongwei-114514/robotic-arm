@@ -1,16 +1,16 @@
 """Per-computer settings: the arm's serial port and the overhead camera index.
 
-These differ between team members' laptops, so they are NOT hard-coded in the
-scripts. A value is taken from, in order:
+These differ between team members' laptops, so they are NOT hard-coded. A value
+is taken from, in order:
 
 1. the command-line flag (e.g. ``--port COM5``),
 2. ``config/local.toml`` (git-ignored; copy ``config/local.example.toml``),
 3. auto-detection (the arm's USB-serial chip).
 """
 import tomllib
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+from . import ROOT
+
 LOCAL_FILE = ROOT / "config" / "local.toml"
 
 # USB-serial chips used by the myCobot 280 M5 Basic: CH9102 (WCH), CP2104 (Silicon Labs).

@@ -1,19 +1,25 @@
 """Move the myCobot 280 M5 back to a known pose (default: all joints 0 = upright).
 
 Run with the media-cog env (arm on external power, Transponder > USB UART):
-    D:\\miniconda3\\envs\\media-cog\\python.exe reset_arm.py [--port COM13] [--speed 20]
-    D:\\miniconda3\\envs\\media-cog\\python.exe reset_arm.py --angles 0 0 0 0 0 0
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/reset_arm.py [--port COM13] [--speed 20]
+    D:\\miniconda3\\envs\\media-cog\\python.exe scripts/reset_arm.py --angles 0 0 0 0 0 0
 
+If the arm is low over the board, lift it first (arm_cli.py coords ... with a
+high z) so the joint-space move back to zero cannot sweep through the cubes.
 Press Ctrl+C to stop the arm immediately.
 """
 import argparse
+import sys
 import time
+from pathlib import Path
 
-from pymycobot import MyCobot280
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from local_config import resolve_port
+from pymycobot import MyCobot280  # noqa: E402
 
-TOL = 2.0  # degrees
+from team.config import resolve_port  # noqa: E402
+
+TOL = 3.0  # degrees (J4 settles ~3 deg off zero under gravity; 2 deg gave false "NOT REACHED")
 TIMEOUT = 30.0  # seconds
 
 
