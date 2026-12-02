@@ -1,0 +1,47 @@
+# ---- Machine-local settings: every computer keeps its own ----
+# Serial port / camera index of this laptop (template: config/local.example.toml)
+config/local.toml
+# Environment variables, API keys
+.env
+.env.*
+!.env.example
+# Claude Code / editor personal settings
+.claude/settings.local.json
+CLAUDE.local.md
+.vscode/
+.idea/
+*.code-workspace
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# ---- Generated on this machine: camera captures, run outputs, logs ----
+data/captures/
+runs/
+logs/
+*.log
+
+# ---- Model weights and caches (download again instead of committing) ----
+models/
+checkpoints/
+weights/
+.cache/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+
+# ---- OS junk ----
+Thumbs.db
+desktop.ini
+.DS_Store
+*.swp
+*~

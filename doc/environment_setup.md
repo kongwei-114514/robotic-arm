@@ -18,15 +18,28 @@
 | Atom 固件 | **7.3**（原厂，未改动） |
 | Python 环境 | conda 环境 **media-cog**：`D:\miniconda3\envs\media-cog\python.exe` |
 | 控制库 | `pymycobot 4.0.7`，类名 `MyCobot280` |
-| 俯视摄像头 | "H264 USB Camera"（VID_32E4），ffmpeg dshow 设备号 **1**，最高 1920×1080@30 MJPEG |
+| 俯视摄像头 | 两个 "H264 USB Camera"（双目，都俯拍工作台），OpenCV 编号 **2**（VID_32E4，画面居中）和 **1**；最高 1920×1080@30 MJPEG；定位码 DICT_6X6_50 |
 | 测试脚本 | `test_connection.py`（只读）、`test_micro_motion.py`（每个关节微动 5°）、`test_pump.py`（吸泵开关）、`reset_arm.py`（回零位，实测约 6 秒） |
+
+### 本机设置不进仓库
+
+每台电脑的串口号、摄像头编号都不一样，所以这些值放在 **`config/local.toml`** 里，这个文件已经写进 `.gitignore`，不会提交。
+
+- 新电脑第一次使用时，把 `config/local.example.toml` 复制成 `config/local.toml`，按自己电脑的情况填写。
+- 不填也可以：脚本会**自动识别**机械臂的串口（CH9102 / CP2104 芯片）。
+- 优先级：命令行的 `--port` > `config/local.toml` > 自动识别。实现见 `local_config.py`。
+- 本文档里写的 COM13、摄像头编号 2、`D:\miniconda3` 路径、代理端口等，都是**本文作者那台电脑**的情况，仅供参考。
+
+`.gitignore` 还忽略了：摄像头采集的图片（`data/captures/`）、运行输出（`runs/`、`logs/`、`*.log`）、模型权重（`models/`、`*.pt`、`*.safetensors` 等）、Python 缓存、编辑器和 Claude Code 的个人设置、`.env`。
 
 最常用的两条命令（在项目根目录下运行）：
 
 ```powershell
-D:\miniconda3\envs\media-cog\python.exe test_connection.py COM13
-D:\miniconda3\envs\media-cog\python.exe test_micro_motion.py --port COM13 --delta 5 --speed 20
+D:\miniconda3\envs\media-cog\python.exe test_connection.py
+D:\miniconda3\envs\media-cog\python.exe test_micro_motion.py --delta 5 --speed 20
 ```
+
+（串口取自 `config/local.toml`，没有这个文件时自动识别；也可以在命令后面加 `--port COMx` 手动指定。`test_connection.py` 直接把串口写在后面，比如 `test_connection.py COM5`。）
 
 ---
 
@@ -166,20 +179,24 @@ MyStudio 对 myCobot280 Atom v6.5 及以上的固件，用 115200 波特率，�
 | pyserial | 3.5 |
 | numpy | 2.5.3 |
 | pillow | 12.3.0 |
-| **opencv-python** | **未安装**（截至 2026-12-02） |
+| opencv-python | 5.1.0（自带 `cv2.aruco`） |
+| torch / torchvision | 2.15.0+cpu / 0.29.2+cpu（CPU 版，8 线程，没有 CUDA） |
+| transformers | 5.25.0 |
+| open_clip_torch | 4.2.2 |
+
+以上库都在 2026-12-02 装好；还**没有下载任何模型权重**。环境检查运行 `check_env.py`。
 
 - 系统里直接敲 `python` 会跳到 Microsoft Store，**一定要用 media-cog 环境的完整路径**，或者先 `conda activate media-cog`。
-- pip 全局配置的是清华镜像（`pypi.tuna.tsinghua.edu.cn`）。安装 opencv-python 时这个镜像返回 "from versions: none"；官方源可以装，只会新增 opencv-python，不会改动 numpy：
+- **pip 装包的坑：**
+  - 电脑开着代理：环境变量 `HTTP(S)_PROXY=127.0.0.1:17897`，系统代理是 `127.0.0.1:7897`。
+  - pip 全局配置的清华镜像（`pypi.tuna.tsinghua.edu.cn`）经过代理后返回 **403 Forbidden**，pip 显示成 "from versions: none"。
+  - 官方源可以用，但下载大文件时连接偶尔会被断开（SSL EOF），要加大超时时间和重试次数：
 
 ```powershell
-D:\miniconda3\envs\media-cog\python.exe -m pip install opencv-python
+D:\miniconda3\envs\media-cog\python.exe -m pip install -i https://pypi.org/simple --timeout 120 --retries 15 <包名>
 ```
 
-```powershell
-D:\miniconda3\envs\media-cog\python.exe -m pip install -i https://pypi.org/simple opencv-python
-```
-
-（第一条走清华镜像；失败再用第二条走官方源。）
+  如果还是失败，可以把代理切到"规则模式"或暂时关掉，或者换阿里云镜像（`https://mirrors.aliyun.com/pypi/simple/`，经代理访问能连上）。
 
 ### 6.1 最小控制示例
 
@@ -204,12 +221,17 @@ mc.stop()                              # 急停
 
 电脑上有两个都叫 **"H264 USB Camera"** 的摄像头，支持的格式一样：MJPEG，1920×1080 / 1280×720 / 640×480 / 640×360 / 320×240 / 320×180，5–30 fps。
 
-| USB ID | ffmpeg dshow 设备号 | 画面 | 状态 |
-|---|---|---|---|
-| **VID_32E4 PID_9422** | **1** | **俯视整个工作台**（见下图） | 已抓图确认 |
-| VID_05A3 PID_9422 | 0 | 未知 | 抓图时被 Windows 相机应用占用，没抓到 |
+**两个 H264 摄像头都从上方俯拍工作台，左右略微错开**，应该就是课件里说的"已连接好的双目摄像头"。
 
-另外还有笔记本自带的 Integrated Camera / IR Camera 和 OBS Virtual Camera，与项目无关。
+| OpenCV 编号（`CAP_DSHOW`） | 设备 | ffmpeg dshow 设备号 | 画面 |
+|---|---|---|---|
+| 0 | 笔记本前置摄像头 | — | 拍的是人，与项目无关 |
+| **1** | H264 USB Camera，VID_05A3（按画面对比推断） | 0 | 俯视工作台，视野偏左、更广，桶形畸变更明显 |
+| **2** | H264 USB Camera，**VID_32E4** | 1 | 俯视工作台，Camera Zone 基本在画面中央（见下图） |
+| 3 | OBS Virtual Camera | — | 占位图，与项目无关 |
+
+- **编号可能会变**：插拔设备或重启后，OpenCV 的编号顺序不保证不变。程序里不要写死编号，最好启动时检查画面里能不能找到 ArUco 定位码来自动识别。`check_env.py` 就是这样做的，而且只保存能看到定位码的画面。
+- **ArUco 定位码**：码表是 **DICT_6X6_50**（6X6_1000 也能识别出来）。左上角的定位码 **ID = 2**；在编号 2 的画面里，中心约在像素 (802, 471)。右下角的那个码被方块和线缆挡住了，这次没检测到，ID 未知。
 
 **俯视摄像头画面**（1920×1080，2026-12-02）：
 
@@ -220,7 +242,8 @@ mc.stop()                              # 急停
   - 右下角的定位码被吸管和杜邦线挡住了一部分，可能影响检测，建议理线。
   - 白色区域略过曝，方块表面有反光，指导书也提到了镜面反光问题。
   - 靠近图像下边的那一排就是"红色区域"，不要在那里放目标。
-- **OpenCV 的摄像头编号和 dshow 的设备号不一定一样**，用 `cv2.VideoCapture(i, cv2.CAP_DSHOW)` 时要逐个试，抓一帧确认是不是俯视画面。
+- **OpenCV 的摄像头编号和 dshow 的设备号不一样**（见上表），用 `cv2.VideoCapture(i, cv2.CAP_DSHOW)` 时以画面为准。
+- OpenCV 抓帧前先设置 `CAP_PROP_FOURCC = MJPG`、1920×1080，再丢掉前 30 帧，等自动曝光稳定。
 
 用 ffmpeg 抓一帧（不需要 OpenCV）：
 
@@ -268,8 +291,9 @@ End coords [x,y,z,rx,ry,rz]    [42.7, -75.0, 259.6, 121.08, -0.76, 94.42]
 ## 9. 已知问题与待办
 
 - [ ] **J4 在 135° 附近不跟手**：往 140° 只能到约 136.4°，往 130° 能到 132.0°，舵机状态和错误码都是 0。更像是机械阻力（管线拉紧或负载），不像舵机故障。需要检查 J4 附近的吸管和线缆。抓取用的姿态一般不会用到这么大的 J4 角度。
-- [ ] **在 media-cog 中安装 opencv-python**（见第 6 节）。
-- [ ] 确认 VID_05A3 那个摄像头拍的是什么：关掉 Windows 相机应用后抓一帧。
+- [x] 在 media-cog 中安装 opencv-python、torch（CPU）、transformers、open_clip（2026-12-02）。
+- [x] 确认 VID_05A3 那个摄像头：它也俯拍工作台，和 VID_32E4 是一对双目（2026-12-02）。
+- [ ] 右下角定位码的 ID：理开线缆、挪开方块后再检测一次。
 - [x] 实测吸泵开关（3.4 节的 GPIO 命令）：2026-12-02 确认可用。
 - [ ] 实测吸泵吸起方块的效果：需要多大吸附时间，抬升过程中会不会掉。
 - [ ] 手眼标定：用两个 ArUco 定位码建立"图像像素 → 机械臂坐标"的映射。

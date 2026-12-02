@@ -11,7 +11,9 @@ import time
 
 from pymycobot import MyCobot280
 
-PORT = sys.argv[1] if len(sys.argv) > 1 else "COM13"
+from local_config import resolve_port
+
+PORT = resolve_port(sys.argv[1] if len(sys.argv) > 1 else None)
 BAUD = 115200
 
 CHECKS = [

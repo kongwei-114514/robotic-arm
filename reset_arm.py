@@ -11,20 +11,22 @@ import time
 
 from pymycobot import MyCobot280
 
+from local_config import resolve_port
+
 TOL = 2.0  # degrees
 TIMEOUT = 30.0  # seconds
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM13")
+    ap.add_argument("--port", default=None, help="default: config/local.toml or auto-detect")
     ap.add_argument("--speed", type=int, default=20, help="1-100, keep it low")
     ap.add_argument("--angles", type=float, nargs=6, default=[0, 0, 0, 0, 0, 0])
     args = ap.parse_args()
     speed = max(1, min(args.speed, 50))
     target = list(args.angles)
 
-    mc = MyCobot280(args.port, 115200)
+    mc = MyCobot280(resolve_port(args.port), 115200)
     time.sleep(0.5)
     if mc.is_controller_connected() != 1:
         raise SystemExit("Atom not connected - check power and Transponder > USB UART mode.")

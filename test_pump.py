@@ -15,6 +15,8 @@ import time
 
 from pymycobot import MyCobot280
 
+from local_config import resolve_port
+
 T0 = time.time()
 
 
@@ -36,14 +38,14 @@ def pump_off(mc, pump_pin, valve_pin, release=1.0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM13")
+    ap.add_argument("--port", default=None, help="default: config/local.toml or auto-detect")
     ap.add_argument("--pump-pin", type=int, default=5)
     ap.add_argument("--valve-pin", type=int, default=2)
     ap.add_argument("--on", type=float, default=3.0, help="seconds the pump stays on")
     ap.add_argument("--cycles", type=int, default=2)
     args = ap.parse_args()
 
-    mc = MyCobot280(args.port, 115200)
+    mc = MyCobot280(resolve_port(args.port), 115200)
     time.sleep(0.5)
     if mc.is_controller_connected() != 1:
         raise SystemExit("Atom not connected - check power and Transponder > USB UART mode.")

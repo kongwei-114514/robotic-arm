@@ -1,10 +1,11 @@
 """Environment check for the route-1 pipeline (no model downloads).
 
 1. Imports and versions of the key packages.
-2. Probes OpenCV camera indices, grabs one frame from each that opens,
-   saves it to data/captures/probe_cam<i>.jpg.
+2. Probes OpenCV camera indices and grabs one frame from each that opens.
 3. Looks for ArUco / AprilTag markers in each frame and reports which
-   dictionary matches (needed later for hand-eye calibration).
+   dictionary matches (needed later for hand-eye calibration). Only frames
+   that contain a marker (i.e. see the board) are saved to
+   data/captures/probe_cam<i>.jpg.
 
 Run with the media-cog env:
     D:\\miniconda3\\envs\\media-cog\\python.exe check_env.py [--max-index 5]
@@ -80,9 +81,7 @@ def probe_cameras(max_index, out_dir):
             print(f"  index {i}: opened but no frame")
             continue
         h, w = frame.shape[:2]
-        path = os.path.join(out_dir, f"probe_cam{i}.jpg")
-        cv2.imwrite(path, frame)
-        print(f"  index {i}: {w}x{h} mean={frame.mean():.0f} ({time.time() - t0:.1f}s) -> {path}")
+        print(f"  index {i}: {w}x{h} mean={frame.mean():.0f} ({time.time() - t0:.1f}s)")
         try:
             hits = detect_markers(cv2, frame)
         except Exception as exc:
@@ -91,8 +90,13 @@ def probe_cameras(max_index, out_dir):
         if hits:
             for dname, ids, centers in hits:
                 print(f"    markers {dname}: ids={ids} centers(px)={centers}")
+            # Only frames that see the board are saved, so the laptop's
+            # front camera never writes pictures of people to disk.
+            path = os.path.join(out_dir, f"probe_cam{i}.jpg")
+            cv2.imwrite(path, frame)
+            print(f"    saved -> {path}")
         else:
-            print("    markers: none found")
+            print("    markers: none found (frame not saved)")
 
 
 def main():

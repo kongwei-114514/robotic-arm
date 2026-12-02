@@ -1,0 +1,52 @@
+"""Per-computer settings: the arm's serial port and the overhead camera index.
+
+These differ between team members' laptops, so they are NOT hard-coded in the
+scripts. A value is taken from, in order:
+
+1. the command-line flag (e.g. ``--port COM5``),
+2. ``config/local.toml`` (git-ignored; copy ``config/local.example.toml``),
+3. auto-detection (the arm's USB-serial chip).
+"""
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+LOCAL_FILE = ROOT / "config" / "local.toml"
+
+# USB-serial chips used by the myCobot 280 M5 Basic: CH9102 (WCH), CP2104 (Silicon Labs).
+ARM_USB_IDS = {(0x1A86, 0x55D4), (0x10C4, 0xEA60)}
+
+
+def load_local():
+    """Return the parsed config/local.toml, or {} if this computer has none."""
+    if LOCAL_FILE.exists():
+        with LOCAL_FILE.open("rb") as f:
+            return tomllib.load(f)
+    return {}
+
+
+def find_arm_port():
+    from serial.tools import list_ports
+
+    hits = [p.device for p in list_ports.comports() if (p.vid, p.pid) in ARM_USB_IDS]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise SystemExit(
+            "Arm not found: no CH9102/CP2104 serial port. Plug in the USB cable, "
+            "or set [robot] port in config/local.toml, or pass --port."
+        )
+    raise SystemExit(f"Several possible arm ports {hits}: set [robot] port in config/local.toml or pass --port.")
+
+
+def resolve_port(cli_port=None):
+    """Serial port of the arm: CLI flag > config/local.toml > auto-detect."""
+    if cli_port:
+        return cli_port
+    port = load_local().get("robot", {}).get("port")
+    return port or find_arm_port()
+
+
+def camera_index(default=None):
+    """OpenCV index of the overhead camera from config/local.toml (None if unset)."""
+    return load_local().get("camera", {}).get("index", default)

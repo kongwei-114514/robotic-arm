@@ -1,0 +1,13 @@
+# Per-computer settings. Copy this file to config/local.toml (git-ignored)
+# and edit it for your own laptop. Anything left commented out falls back to
+# auto-detection or the script's default. See local_config.py.
+
+[robot]
+# Serial port of the arm's Basic (Device Manager > Ports, "USB-Enhanced-SERIAL CH9102").
+# Leave commented to auto-detect.
+# port = "COM13"
+
+[camera]
+# OpenCV index (CAP_DSHOW) of the overhead camera. Run check_env.py to find it:
+# it is an index whose frame shows the ArUco markers.
+# index = 2

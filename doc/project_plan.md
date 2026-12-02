@@ -204,7 +204,8 @@ Stage 2 的识别部分直接复用 Stage 1 的模块，所以**先把认知模�
 robotic arm/
 ├── doc/                        # 文档（本文件、环境、要求）
 ├── config/
-│   ├── robot.yaml              # 串口、速度、示教姿态、z 高度、放置点
+│   ├── local.example.toml      # 本机设置模板（已建）；复制成 local.toml（git 忽略）后填写串口、摄像头编号
+│   ├── robot.yaml              # 速度、示教姿态、z 高度、放置点（与机械臂工位有关，与电脑无关）
 │   ├── camera.yaml             # 设备号、分辨率、曝光
 │   └── calib/                  # homography.npy、ArUco 参考位置
 ├── team/                       # 主代码包
@@ -247,8 +248,9 @@ robotic arm/
 
 ### M1 环境与数据 💻🤖
 
-- [ ] 💻 在 media-cog 里装好 `opencv-python`、`torch`（CPU 版）、`transformers`、`open_clip_torch`。注意：pip 配置的清华镜像在这台电脑上对**所有包**都返回 "from versions: none"（2026-12-02 实测），需要修好镜像或者改用官方源（`-i https://pypi.org/simple`）
-- [ ] 🤖 确认第二个摄像头（VID_05A3）是什么，和俯视摄像头是不是一对双目
+- [x] 💻 在 media-cog 里装好 `opencv-python`、`torch`（CPU 版）、`transformers`、`open_clip_torch`（2026-12-02，走官方源；装包的坑见 environment_setup.md 第 6 节）
+- [x] 🤖 确认第二个摄像头（VID_05A3）：两个 H264 摄像头都俯拍工作台，是一对双目（OpenCV 编号 1 和 2）。路线一先只用编号 2 那个画面居中的；双目测深度留作可选
+- [x] 🤖 确认 ArUco 码表：DICT_6X6_50，左上角 ID = 2
 - [ ] 🤖 拍一张**空白底板**参考图（用于方案 B 和光照基准）
 - [ ] 🤖 采集 50–100 张工作台图片：方块数量、位置、朝向、组合各不相同，包括挨在一起、被遮挡、光线不同的情况
 - [ ] 💻 向助教要 Stage 1 的约 20 个样例，以及标注格式和提交格式

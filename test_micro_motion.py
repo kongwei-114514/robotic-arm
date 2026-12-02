@@ -14,6 +14,8 @@ import time
 
 from pymycobot import MyCobot280
 
+from local_config import resolve_port
+
 TOL = 2.0  # degrees: close enough to count as "reached"
 TIMEOUT = 8.0  # seconds to wait for each move
 LIMIT_MARGIN = 3.0  # stay this far inside each joint's limit
@@ -51,7 +53,7 @@ def wait_pose(mc, target):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM13")
+    ap.add_argument("--port", default=None, help="default: config/local.toml or auto-detect")
     ap.add_argument("--delta", type=float, default=5.0, help="degrees per joint (max 10)")
     ap.add_argument("--speed", type=int, default=20, help="1-100, keep it low")
     ap.add_argument("--yes", action="store_true", help="skip the 'press Enter' prompt")
@@ -59,7 +61,7 @@ def main():
     delta = min(abs(args.delta), 10.0)
     speed = max(1, min(args.speed, 40))
 
-    mc = MyCobot280(args.port, 115200)
+    mc = MyCobot280(resolve_port(args.port), 115200)
     time.sleep(0.5)
 
     if mc.is_controller_connected() != 1:
