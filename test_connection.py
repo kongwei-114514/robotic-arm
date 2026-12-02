@@ -1,0 +1,40 @@
+"""Read-only connection test for the myCobot 280 M5.
+
+Run with the media-cog env:
+    D:\\miniconda3\\envs\\media-cog\\python.exe test_connection.py [PORT]
+
+The arm must be on external power and in Transponder > USB UART mode.
+Nothing here moves the arm or changes its settings.
+"""
+import sys
+import time
+
+from pymycobot import MyCobot280
+
+PORT = sys.argv[1] if len(sys.argv) > 1 else "COM13"
+BAUD = 115200
+
+CHECKS = [
+    ("Atom connected", "is_controller_connected"),  # 1 = yes, 0 = no, -1 = error
+    ("Atom firmware", "get_system_version"),
+    ("Servos powered", "is_power_on"),  # 1 = on, 0 = off, -1 = error
+    ("Joint angles (deg)", "get_angles"),
+    ("End coords [x,y,z,rx,ry,rz]", "get_coords"),
+]
+
+
+def main():
+    print(f"Opening {PORT} @ {BAUD} ...")
+    mc = MyCobot280(PORT, BAUD)
+    time.sleep(0.5)
+    for label, method in CHECKS:
+        try:
+            value = getattr(mc, method)()
+        except Exception as exc:  # keep going so we see every check
+            value = f"ERROR: {exc!r}"
+        print(f"{label:30s} {value}")
+    mc._serial_port.close()
+
+
+if __name__ == "__main__":
+    main()
