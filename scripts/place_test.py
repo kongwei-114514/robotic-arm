@@ -31,9 +31,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import ROOT, camera, kinematics, robot  # noqa: E402
+from team import ROOT, camera, kinematics, robot, teach  # noqa: E402
 
-ROUTES = ROOT / "data" / "teach" / "routes.json"
 MIN_Z = 180.0
 
 
@@ -76,10 +75,10 @@ def main():
     ap.add_argument("--port")
     args = ap.parse_args()
 
-    routes = json.loads(ROUTES.read_text(encoding="utf-8"))
+    routes = teach.load_routes()
     for name in args.routes:
         if name not in routes:
-            raise SystemExit(f"no route {name} in {ROUTES}")
+            raise SystemExit(f"no route {name} in {teach.ROUTES_FILE}")
         wps = routes[name]["waypoints"]
         check_paths(name, wps, back_out_indices(wps, args.lift))
         if args.mode == "smooth" and not all("cmd_in" in w for w in wps):
@@ -152,8 +151,8 @@ def main():
         if changed:
             for name in args.routes:
                 routes[name]["learned"] = datetime.datetime.now().isoformat(timespec="seconds")
-            ROUTES.write_text(json.dumps(routes, indent=1, ensure_ascii=False), encoding="utf-8")
-            print(f"learned commands saved -> {ROUTES.relative_to(ROOT)}")
+            teach.save_routes(routes)
+            print(f"learned commands saved -> {teach.ROUTES_FILE.relative_to(ROOT)}")
         print(f"log -> {log_path.relative_to(ROOT)}")
 
 

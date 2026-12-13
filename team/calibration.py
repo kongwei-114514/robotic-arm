@@ -20,6 +20,7 @@ from . import ROOT
 
 CAL_FILE = ROOT / "config" / "calibration.json"
 KINDS = ("dlt", "pinhole_k1k2")
+MARKER_LIMIT_PX = 4.0  # a larger shift of the board markers means the camera or the board was moved
 
 
 # ---------------------------------------------------------------- LED detection
@@ -239,6 +240,26 @@ def loo_errors(kind, xyz, uv, image_size=(1920, 1080)):
 def surface_z(z_contact, led_to_tip):
     """Model height of a surface that the tip touches when get_coords() reports z_contact."""
     return z_contact - led_to_tip
+
+
+def marker_shift(seen, info):
+    """{marker_id: [du, dv]}: how far the board markers moved (px) since the calibration."""
+    ref = info.get("markers_at_calibration") or {}
+    return {i: [round(a - b, 1) for a, b in zip(uv, ref[str(i)])] for i, uv in seen.items() if str(i) in ref}
+
+
+def print_marker_shift(seen, limit=MARKER_LIMIT_PX):
+    """Tell the operator whether the calibration still fits this view. Returns True / False / None (unknown)."""
+    if not CAL_FILE.exists():
+        return None
+    shift = marker_shift(seen, load()[1])
+    if not shift:
+        print("calibration: no known marker visible, cannot check")
+        return None
+    ok = all(np.hypot(*d) <= limit for d in shift.values())
+    print(f"calibration: marker shift {shift} px -> " + ("OK" if ok else
+          f"MOVED (> {limit:g} px): run scripts/led_calibrate.py --check, then --replay if needed"))
+    return ok
 
 
 # ---------------------------------------------------------------- file
