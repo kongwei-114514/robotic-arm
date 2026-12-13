@@ -126,11 +126,17 @@ def is_board(frame):
     return any(k in m for k in KNOWN_MARKERS) or (sim is not None and sim > 0.8), m, sim
 
 
+def _camera_order(index, tries):
+    """Only scan other lenses when no device has been selected."""
+    selected = camera_index() if index is None else index
+    if selected is not None:
+        return [selected] * tries
+    return [2] * tries + [0, 1, 3, 4]
+
+
 def grab_board(index=None, warmup=30, tries=3, log=print):
     """Grab one frame that really shows the board. Returns (frame, camera_index, markers)."""
-    first = camera_index(2) if index is None else index
-    order = [first] * tries + [i for i in range(5) if i != first]
-    for i in order:
+    for i in _camera_order(index, tries):
         try:
             f = grab(i, warmup)
         except SystemExit:
@@ -156,8 +162,7 @@ class Camera:
         self.index, self.warmup, self.log, self.cap = index, warmup, log, None
 
     def open(self):
-        first = camera_index(2) if self.index is None else self.index
-        for i in [first, first] + [i for i in range(5) if i != first]:
+        for i in _camera_order(self.index, 2):
             cap = _open_capture(i)
             if cap is None:
                 continue

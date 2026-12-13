@@ -1,7 +1,7 @@
 """Environment check for the route-1 pipeline (no model downloads).
 
 1. Imports and versions of the key packages.
-2. Probes OpenCV camera indices and grabs one frame from each that opens.
+2. Probes the selected overhead camera, or scans indices if none is configured.
 3. Looks for ArUco / AprilTag markers in each frame and reports which
    dictionary matches (needed later for hand-eye calibration). Only frames
    that contain a marker (i.e. see the board) are saved to
@@ -65,9 +65,13 @@ def probe_cameras(max_index, out_dir):
     import cv2
 
     from team.camera import write_jpg
+    from team.config import camera_index
 
     print("== cameras (OpenCV, CAP_DSHOW)")
-    for i in range(max_index):
+    if max_index <= 0:
+        return
+    selected = camera_index()
+    for i in ([selected] if selected is not None else range(max_index)):
         cap = cv2.VideoCapture(i, cv2.CAP_DSHOW)
         if not cap.isOpened():
             print(f"  index {i}: cannot open")
@@ -106,7 +110,8 @@ def probe_cameras(max_index, out_dir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--max-index", type=int, default=5)
+    ap.add_argument("--max-index", type=int, default=5,
+                    help="0 skips cameras, otherwise limits the scan when no camera is configured")
     ap.add_argument("--out", default=str(ROOT / "data" / "captures"))
     args = ap.parse_args()
     check_imports()

@@ -48,5 +48,20 @@ def resolve_port(cli_port=None):
 
 
 def camera_index(default=None):
-    """OpenCV index of the overhead camera from config/local.toml (None if unset)."""
-    return load_local().get("camera", {}).get("index", default)
+    """Resolve a configured USB device each time, since DirectShow indices change."""
+    cfg = load_local().get("camera", {})
+    if "usb_vid" not in cfg and "usb_pid" not in cfg:
+        return cfg.get("index", default)
+    vid, pid = cfg.get("usb_vid"), cfg.get("usb_pid")
+    if not all(type(v) is int and 0 <= v <= 0xffff for v in (vid, pid)):
+        raise SystemExit("Set both usb_vid and usb_pid as integers in [camera].")
+    import cv2
+    try:
+        from cv2_enumerate_cameras import enumerate_cameras
+    except ImportError as exc:
+        raise SystemExit("USB camera selection requires cv2-enumerate-cameras.") from exc
+
+    matches = [c.index for c in enumerate_cameras(cv2.CAP_DSHOW) if (c.vid, c.pid) == (vid, pid)]
+    if len(matches) != 1:
+        raise SystemExit(f"Expected one camera {vid:04X}:{pid:04X}, found {matches}. Check USB connections.")
+    return matches[0]

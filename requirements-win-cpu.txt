@@ -1,0 +1,12 @@
+# Python 3.12, Windows x64. Run with the project interpreter: python -m pip install -r requirements-win-cpu.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+pymycobot==4.0.7
+pyserial==3.5
+numpy==2.5.3
+opencv-python==5.1.0.95
+cv2-enumerate-cameras==1.4.0
+pillow==12.3.0
+torch==2.15.0+cpu
+torchvision==0.29.2+cpu
+transformers==5.25.0
+open_clip_torch==4.2.2
