@@ -48,6 +48,13 @@
 ### 2.2 步骤
 
 ```powershell
+# 当前工作台（布局和 2026-12-12 一致）：从中转点出发，重跑记录过的 48 点
+D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py hub
+D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --check                # 只测 2 个高位点，看现有标定还准不准（方块不用挪）
+D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --replay --zone-clear  # 完整 48 点，约 5 分钟（清空 Camera Zone，挪开线缆）
+D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py                      # 拟合，沿用已有的工具尺寸
+
+# 换了布局、需要新网格时：
 # 1) 单点测试：机械臂到 (220, 10, 200)，看能不能找到 LED（方块不用挪）
 D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --test
 # 2) 清空 Camera Zone，跑完整网格：4×4 × 3 个高度（200 / 165 / 130），约 5 分钟
@@ -66,7 +73,7 @@ D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py --led-to-tip 
 
 ### 2.4 什么时候重跑
 
-- 定位码的像素位置和标定时相比移动超过约 3px：摄像头或木板被碰过了。**报警并重跑**，不自动修正。定位码贴在木板上，分不清动的是摄像头还是木板。
+- 定位码的像素位置和标定时相比移动超过 4px（`arm_cli.py snap` 会自动报告）：先跑 `led_calibrate.py --check`，误差超过 1 mm 就重跑网格。摄像头或木板被碰过了。**报警并重跑**，不自动修正。定位码贴在木板上，分不清动的是摄像头还是木板。
 - 换了吸头：只要重新量 D、重新示教高度，网格不用重跑。
 
 ---
