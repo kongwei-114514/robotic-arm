@@ -69,6 +69,11 @@ def detect_led(on, off=None, thresh=50, min_px=30):
     roots = np.array([root(i) for i in range(len(keep))])
     best = max(set(roots), key=lambda r: area[roots == r].sum())
     sel = roots == best
+    if off is not None:
+        # Tiny fragments at a dot's edge can otherwise count as a full extra
+        # emitter and pull the mean several pixels off center. Scale with the
+        # observed dot area, since the LED changes size with the arm's height.
+        sel &= area >= 0.2 * np.median(area[sel])
     if area[sel].sum() < min_px:
         return None
     pts = c[sel]

@@ -4,7 +4,17 @@
 
 - 课程要求：[doc/project_requirements.md](doc/project_requirements.md)
 - 阶段计划与系统框架：[doc/project_plan.md](doc/project_plan.md)
-- 当前进度：硬件已经打通（M0）。第一次自主抓取没有成功，正在按"LED 自动标定 + 人工示教高度"的方案做标定，见 [doc/teaching_calibration.md](doc/teaching_calibration.md)
+- 2026-12-12 完成 [48 点标定和红块吸取实测](doc/calibration_20261212.md)，验证了汉堡块原位提放。猫块成功提起过，尚未完成猫块进蓝桶、闹钟进红桶的连续分拣。
+- 2026-12-13 整理了[实验进度、吸泵排查和接手步骤](doc/bench_progress_20261213.md)。下次实机测试前先确认泵能抽气，重新读取起始姿态和桶位。
+
+## 不接硬件复核进度
+
+在仓库根目录用下文的 Python 环境执行。第一条运行离线测试，第二条用记录的两个目标中心检查接近、提起、投放和返回路线。两条命令都不会打开串口、相机或吸泵。
+
+```powershell
+python -m unittest discover -s tests
+python scripts/sort_blocks.py
+```
 
 ## 仓库结构
 
@@ -19,7 +29,9 @@
 │   ├── robot.py               # 连接、移动（等停稳 / 闭环修正下沉）、吸泵、LED、带接触检测的下降、示教记录
 │   ├── camera.py              # 常开摄像头、经过校验的工作台画面、ArUco 定位码、中文路径安全地存图
 │   ├── calibration.py         # LED 检测、投影矩阵拟合、像素 ↔ 机械臂坐标
-│   └── kinematics.py          # 正运动学（M5 尺寸，和读数吻合）
+│   ├── kinematics.py          # 法兰正运动学和灯阵倾斜校正
+│   ├── board_motion.py       # 实验台运动范围、回读检查与日志
+│   └── rose.py               # 玫瑰图案检测和顶面坐标换算
 ├── scripts/                   # 可直接运行的工具
 │   ├── arm_cli.py             # 单步控制：看 / 动 / 吸泵 / LED / 示教（release、record、lock）/ 按像素悬停
 │   ├── led_calibrate.py       # LED 自动标定：机械臂走网格，记录坐标和 LED 像素
@@ -30,6 +42,9 @@
 │   ├── shift_route.py         # 把路线点沿径向收回/伸出，倾角和高度不变
 │   ├── place_test.py          # 放置测试：learn 学下沉补偿 / smooth 平滑回放
 │   ├── check_env.py           # 检查库、摄像头和定位码
+│   ├── check_stationary.py    # 机械臂原位自检，读取姿态和工作台画面，可选闪灯
+│   ├── rose_transfer.py       # 玫瑰块图像分析和实验路线
+│   ├── sort_blocks.py         # 猫块、闹钟块的离线路线预览和分拣实验组件
 │   ├── test_connection.py     # 只读连接测试
 │   ├── test_micro_motion.py   # 每个关节微动 5°
 │   ├── test_pump.py           # 吸泵开关测试
@@ -50,6 +65,32 @@
 ```
 
 ## 第一次使用（新电脑）
+
+### Windows 本地环境
+
+在仓库根目录用 Python 3.12 创建独立环境。已有 `.venv` 的电脑可以直接用下一段的自检命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-win-cpu.txt
+```
+
+首次使用请从 `config/local.example.toml` 复制出 `config/local.toml`。只接了一块 BASIC 时，可以让程序自动识别串口。原位自检需要在 `[camera]` 下配置镜头。在本次实验台，启用 `usb_vid = 0x32E4` 和 `usb_pid = 0x9422` 选择居中的俯视镜头。其他工作台先用 `scripts/check_env.py` 找到镜头，再填入 `index` 或对应的 USB 标识。USB 标识优先于 `index`。
+
+在底座选择 **Transponder → USB UART**，确认屏幕显示 `Atom: ok`。确保至少一个工作台定位码可见。
+
+```powershell
+.\.venv\Scripts\python.exe scripts\check_stationary.py
+```
+
+这条命令只读取设备，显示关节角、末端坐标和定位码，把现场图保存到 `data/captures/overhead_check.jpg`。
+加 `--blink` 可短暂熄灭末端灯再点亮绿色，检查 5×5 灯阵并保存 `data/captures/led_stationary.jpg`。两种方式都不移动关节，不启停吸泵。
+
+**原位检查不生成标定结果。** `led_calibrate.py --test` 会实际移动机械臂并回零，运行前先确认起始姿态、吸管和运动空间。后续步骤见[标定方案](doc/teaching_calibration.md)。
+
+**当前工作台的网格与默认网格不同。** 旧的默认测试点落在 Bin A 一侧，默认路线不适用于当前布置。本次按两个定位码和灯阵可见范围重新选择了 16 个平面位置，每处测 3 个高度。[标定原始数据](data/calib/led_20261212_205629.jsonl)中的 `cmd` 表示采样目标，拟合使用停稳后的 `coords`。不能将采样点列表直接当作机器人运动路线。
+
+### 原有 Conda 环境
 
 1. 安装 Python 环境：conda 环境 `media-cog`，Python 3.12，需要 `pymycobot`、`opencv-python`、`torch`（CPU 版）、`transformers`、`open_clip_torch`。装包时遇到问题见 [doc/environment_setup.md](doc/environment_setup.md) 第 6 节。
 2. 把 `config/local.example.toml` 复制成 `config/local.toml`，填好自己电脑的串口号和摄像头编号；不填的话，串口会自动识别。

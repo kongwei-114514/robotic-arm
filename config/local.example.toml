@@ -1,6 +1,6 @@
 # Per-computer settings. Copy this file to config/local.toml (git-ignored)
 # and edit it for your own laptop. Anything left commented out falls back to
-# auto-detection or the script's default. See local_config.py.
+# auto-detection or the script's default. See team/config.py.
 
 [robot]
 # Serial port of the arm's Basic (Device Manager > Ports, "USB-Enhanced-SERIAL CH9102").
@@ -8,6 +8,12 @@
 # port = "COM13"
 
 [camera]
+# Optional on Windows: select the centered lens by USB identity, even after a
+# DirectShow index change. Requires cv2-enumerate-cameras. Takes priority over index.
+# usb_vid = 0x32E4
+# usb_pid = 0x9422
+
 # OpenCV index (CAP_DSHOW) of the overhead camera. Run check_env.py to find it:
 # it is an index whose frame shows the ArUco markers.
+# A selected lens is retried without switching to other cameras.
 # index = 2

@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import ROOT, calibration, camera  # noqa: E402
+from team import ROOT, calibration, camera, kinematics  # noqa: E402
 
 CALIB_DIR = ROOT / "data" / "calib"
 
@@ -30,7 +30,7 @@ def repo_path(f):
     return str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p).replace("\\", "/")
 
 
-def load_points(files):
+def load_points(files, led_to_flange=0.0):
     meta, xyz, uv, ids = None, [], [], []
     for f in files:
         for line in Path(f).read_text(encoding="utf-8").splitlines():
@@ -38,7 +38,7 @@ def load_points(files):
             if r["type"] == "meta":
                 meta = r
             elif r.get("led") and r.get("coords"):
-                xyz.append(r["coords"][:3])
+                xyz.append(kinematics.led_position(r["coords"], r.get("angles"), led_to_flange))
                 uv.append(r["led"]["uv"])
                 ids.append(f"{Path(f).stem}#{r['i']}")
     return meta, np.array(xyz, float), np.array(uv, float), ids
@@ -51,7 +51,13 @@ def stats(e):
 def overlay(meta, model, xyz, uv, path):
     import cv2
 
-    img = camera.imread_unicode(ROOT / meta["reference"]) if meta and meta.get("reference") else None
+    if not meta or not meta.get("reference"):
+        return None
+    reference = ROOT / meta["reference"]
+    if not reference.is_file():
+        print("Reference frame is local to the capture PC. Skipping overlay.")
+        return None
+    img = camera.imread_unicode(reference)
     if img is None:
         return None
     pred = model.project(xyz)
@@ -66,12 +72,16 @@ def overlay(meta, model, xyz, uv, path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*")
+    ap.add_argument("--led-to-flange", type=float, help="correct each sample for actual LED tilt (mm)")
+    ap.add_argument("--skip-overlay", action="store_true", help="fit without the local reference image")
     ap.add_argument("--led-to-tip", type=float, default=None, help="D: LED face to suction tip along the tool axis (mm)")
     ap.add_argument("--only-led-to-tip", type=float, default=None, help="only update D in the existing calibration")
     ap.add_argument("--kind", choices=["auto", *calibration.KINDS], default="auto")
     ap.add_argument("--out", default=str(calibration.CAL_FILE))
     args = ap.parse_args()
     out = Path(args.out)
+    old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+    distance = args.led_to_flange if args.led_to_flange is not None else old.get("led_to_flange_mm", 0.)
 
     if args.only_led_to_tip is not None:
         model, data = calibration.load(out)
@@ -83,7 +93,7 @@ def main():
     files = args.files or sorted(CALIB_DIR.glob("led_*.jsonl"))[-1:]
     if not files:
         raise SystemExit("no data/calib/led_*.jsonl yet: run scripts/led_calibrate.py --zone-clear first")
-    meta, xyz, uv, ids = load_points(files)
+    meta, xyz, uv, ids = load_points(files, distance)
     size = tuple(meta["image_size"]) if meta else (1920, 1080)
     print(f"{len(xyz)} points with an LED from {[str(f) for f in files]}")
     if len(xyz) < 12:
@@ -126,7 +136,6 @@ def main():
     verdict = "OK" if errs["loo_plane_mm"]["mean"] < 2.0 else "NOT GOOD ENOUGH (target: leave-one-out mean < 2 mm)"
     print(f"leave-one-out plane error {errs['loo_plane_mm']['mean']:.2f} mm mean, {errs['loo_plane_mm']['max']:.2f} mm max -> {verdict}")
 
-    old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
     led_to_tip = args.led_to_tip if args.led_to_tip is not None else old.get("led_to_tip_mm")
     extra = {
         "source": [repo_path(f) for f in files],
@@ -136,11 +145,14 @@ def main():
         "markers_at_calibration": meta.get("markers") if meta else None,
         "rxyz": meta.get("rxyz") if meta else None,
         "led_to_tip_mm": led_to_tip,
+        "led_to_flange_mm": distance,
         "tool_offset_xy": old.get("tool_offset_xy", [0.0, 0.0]),
     }
     print(f"saved -> {calibration.save(model, extra, out)}")
     if led_to_tip is None:
         print("led_to_tip_mm not set yet: measure D and run  fit_calibration.py --only-led-to-tip D")
+    if args.skip_overlay:
+        return
     img = overlay(meta, model, xyz, uv, camera.run_dir() / "calib_overlay.jpg")
     if img:
         print(f"overlay -> {img}")
