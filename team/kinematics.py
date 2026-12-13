@@ -32,6 +32,29 @@ def fk(angles_deg):
     return flange_transform(angles_deg)[:3, 3]
 
 
+def ik_tip(x, y, z, tilt=0.0, yaw=-45.0):
+    """Joint angles that put the (uncompressed) suction tip at x, y, z, or None if out of reach.
+
+    `tilt` (deg) leans the tip away from the base; `yaw` is J6 - J1. Elbow-up
+    solution with J5 = 0, the one used for every pick. The tip is 76.24 mm from the flange.
+    """
+    l, m, t = 110.4, 96.0, np.radians(tilt)
+    rho2 = x * x + y * y - 63.4**2
+    if rho2 <= 0:
+        return None
+    rho = np.sqrt(rho2)
+    a = np.arctan2(y, x) + np.arctan2(63.4, rho)
+    r3 = rho - 75.05 * np.cos(t) - 121.84 * np.sin(t)
+    z3 = z - 139.32 - 75.05 * np.sin(t) + 121.84 * np.cos(t)
+    v = (z3 * z3 + r3 * r3 - l * l - m * m) / (2 * l * m)
+    if abs(v) > 1:
+        return None
+    c = -np.arccos(v)
+    b = np.arctan2(-r3, z3) - np.arctan2(m * np.sin(c), l + m * np.cos(c))
+    a, b, c = np.degrees([a, b, c])
+    return np.array([a, b, c, -90 + tilt - c - b, 0.0, a + yaw]).round(2)
+
+
 def led_position(coords, angles, distance):
     """LED center in the calibration frame whose Z equals flange Z when vertical."""
     if not np.isfinite(distance) or distance < 0:

@@ -147,6 +147,7 @@ def main():
         "led_to_tip_mm": led_to_tip,
         "led_to_flange_mm": distance,
         "tool_offset_xy": old.get("tool_offset_xy", [0.0, 0.0]),
+        "dimensions_source": old.get("dimensions_source"),
     }
     print(f"saved -> {calibration.save(model, extra, out)}")
     if led_to_tip is None:

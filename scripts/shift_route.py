@@ -17,9 +17,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import ROOT, kinematics, robot  # noqa: E402
-
-ROUTES = ROOT / "data" / "teach" / "routes.json"
+from team import ROOT, kinematics, robot, teach  # noqa: E402
 
 
 def apply(q, d2, d3):
@@ -57,7 +55,7 @@ def main():
     ap.add_argument("--dr", nargs="+", required=True, metavar="INDEX:MM")
     args = ap.parse_args()
 
-    routes = json.loads(ROUTES.read_text(encoding="utf-8"))
+    routes = teach.load_routes()
     deltas = {int(k): float(v) for k, v in (s.split(":") for s in args.dr)}
     wps = json.loads(json.dumps(routes[args.src]["waypoints"]))
     for i, dr in deltas.items():
@@ -77,8 +75,8 @@ def main():
               f"J3 {np.subtract(q, routes[args.src]['waypoints'][i]['angles'])[2]:+5.2f} "
               f"J4 {np.subtract(q, routes[args.src]['waypoints'][i]['angles'])[3]:+5.2f}  (solver residual {np.abs(e).max():.2f} mm)")
     routes[args.dst] = {"source": f"{args.src} shifted radially {deltas} mm", "waypoints": wps}
-    ROUTES.write_text(json.dumps(routes, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"route {args.dst}: {len(wps)} waypoint(s) -> {ROUTES.relative_to(ROOT)}")
+    teach.save_routes(routes)
+    print(f"route {args.dst}: {len(wps)} waypoint(s) -> {teach.ROUTES_FILE.relative_to(ROOT)}")
     for i, w in enumerate(wps):
         print(f"  W{i}: {robot.fmt(w['coords'][:3])}{'  (shifted)' if i in deltas else ''}")
 

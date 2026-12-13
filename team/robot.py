@@ -17,8 +17,8 @@ import json
 import statistics
 import time
 
-from . import ROOT
 from .config import resolve_port
+from .teach import TEACH_FILE
 
 PUMP_PIN, VALVE_PIN = 5, 2  # Basic GPIO, active low (0 = on / open)
 DOWN = (180.0, 0.0, -45.0)  # rx, ry, rz: tool pointing straight down. Use the SAME for calibration and picking.
@@ -28,7 +28,6 @@ ENTRY = (150.0, 0.0, 250.0)  # known-good first pose from home; out of the overh
 # to the current pose, and from an odd pose it flipped the elbow (J3 +71, J4 -108).
 HUB_ANGLES = (24.16, 10.72, -71.71, -31.28, 0.26, -19.07)
 LED_ON, LED_OFF = (0, 255, 0), (0, 0, 0)
-TEACH_FILE = ROOT / "data" / "teach" / "records.jsonl"
 
 
 def fmt(v):
@@ -104,6 +103,47 @@ def goto(mc, target, speed, mode=0, timeout=15.0, min_time=0.6):
     mc.send_coords([float(v) for v in target], int(speed), mode)
     time.sleep(min_time)
     return wait_settled(mc, target, timeout)
+
+
+def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=6.0, tol=5.0, timeout=25.0):
+    """Joint move that is checked before it starts and watched while it runs.
+
+    `min_z` is the lowest flange height allowed, sag included (the arm sits up
+    to 13 mm below the command): refuses without motion if forward kinematics
+    predicts a lower path, and stops the arm if a reading gets there. Also stops
+    if a joint leaves the start-target range by more than `margin` deg, or ends
+    more than `tol` deg from the target. Returns (angles, coords) once settled.
+    """
+    from .kinematics import fk, joint_path
+
+    start = read(mc.get_angles)
+    if start is None:
+        raise RuntimeError("no joint reading - not moving")
+    target = [float(v) for v in target]
+    low = float(joint_path(start, target)[:, 2].min())
+    if low < min_z:
+        raise RuntimeError(f"not moving: the path would dip to z={low:.0f} (< {min_z:.0f})")
+    settle = 0.7 if max(abs(a - b) for a, b in zip(start, target)) < 8 else 1.5  # s before "not moving" counts as arrived
+    lo = [min(a, b) - margin for a, b in zip(start, target)]
+    hi = [max(a, b) + margin for a, b in zip(start, target)]
+    try:
+        mc.send_angles(target, int(speed))
+        t0, still, prev = time.time(), 0, start
+        while time.time() - t0 < timeout:
+            time.sleep(0.15)
+            a = read(mc.get_angles)
+            if a is None or any(not l <= v <= h for l, v, h in zip(lo, a, hi)) or fk(a)[2] < min_z:
+                raise RuntimeError(f"unexpected motion, angles {a}")
+            still = still + 1 if max(abs(x - y) for x, y in zip(a, prev)) < 0.15 else 0
+            prev = a
+            if time.time() - t0 > settle and still >= 4:
+                break
+        if max(abs(x - y) for x, y in zip(prev, target)) > tol:
+            raise RuntimeError(f"target {target} not reached, angles {prev}")
+    except BaseException:
+        mc.stop()
+        raise
+    return prev, read(mc.get_coords)
 
 
 def move_corrected(mc, target, speed, iters=3, tol=1.0, max_corr=15.0, log=print):

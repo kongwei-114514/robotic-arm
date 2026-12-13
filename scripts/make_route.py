@@ -14,9 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import ROOT, robot  # noqa: E402
-
-ROUTES = ROOT / "data" / "teach" / "routes.json"
+from team import ROOT, robot, teach  # noqa: E402
 
 
 def main():
@@ -36,17 +34,16 @@ def main():
             wps.append({"t": s["t"], "angles": s["angles"], "coords": s["coords"]})
         source = f"{Path(args.traj).as_posix()} t={args.t}"
     elif args.record:
-        lines = robot.TEACH_FILE.read_text(encoding="utf-8").splitlines()
-        rec = [r for r in map(json.loads, filter(str.strip, lines)) if r["label"] == args.record][-1]
+        rec = teach.latest_record(args.record)
         wps = [{"angles": rec["angles"], "coords": rec["coords"]}]
         source = f"records.jsonl {args.record} ({rec['time']})"
     else:
         raise SystemExit("give --traj FILE --t T1 T2 ... or --record LABEL")
 
-    routes = json.loads(ROUTES.read_text(encoding="utf-8")) if ROUTES.exists() else {}
+    routes = teach.load_routes()
     routes[args.name] = {"source": source, "waypoints": wps}
-    ROUTES.write_text(json.dumps(routes, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(f"route {args.name}: {len(wps)} waypoint(s) -> {ROUTES.relative_to(ROOT)}")
+    teach.save_routes(routes)
+    print(f"route {args.name}: {len(wps)} waypoint(s) -> {teach.ROUTES_FILE.relative_to(ROOT)}")
     for w in wps:
         print(f"  {robot.fmt(w['coords'][:3])}  angles {[round(a, 1) for a in w['angles']]}")
 

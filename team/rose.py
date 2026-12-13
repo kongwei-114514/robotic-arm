@@ -17,7 +17,7 @@ def check_registration(frame, info):
     for key in camera.KNOWN_MARKERS:
         ref = info["markers_at_calibration"][str(key)]
         require(
-            key in seen and np.linalg.norm(np.subtract(seen[key], ref)) <= 4,
+            key in seen and np.linalg.norm(np.subtract(seen[key], ref)) <= calibration.MARKER_LIMIT_PX,
             f"marker {key} hidden or displaced",
         )
     return seen

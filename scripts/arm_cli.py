@@ -29,7 +29,6 @@ auto-detection (team/config.py). Run from the repo root with the media-cog env:
 that surface (taught, e.g. a cube_*_top record). Ctrl+C stops the arm.
 """
 import argparse
-import json
 import time
 import datetime
 import sys
@@ -37,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import calibration, camera, robot  # noqa: E402
+from team import calibration, camera, robot, teach  # noqa: E402
 
 HOVER_LIMITS = {"x": (140.0, 280.0), "y": (-120.0, 120.0)}
 
@@ -51,15 +50,6 @@ def report(tag, angles, coords, reached, target=None):
         print(f"  measured - command (x, y, z) = {robot.fmt(diff)}")
         if max(abs(diff[0]), abs(diff[1])) > 15 or abs(diff[2]) > 20:
             print("  WARNING: far from the command - the arm probably did NOT go there (out of reach / no IK solution?)")
-
-
-def taught(label):
-    """The latest record with this label from data/teach/records.jsonl."""
-    lines = robot.TEACH_FILE.read_text(encoding="utf-8").splitlines() if robot.TEACH_FILE.exists() else []
-    hits = [r for r in map(json.loads, filter(str.strip, lines)) if r["label"] == label]
-    if not hits:
-        raise SystemExit(f"no record '{label}' in {robot.TEACH_FILE}")
-    return hits[-1]
 
 
 def pixel_target(args):
@@ -102,6 +92,7 @@ def main():
         name = args.name or datetime.datetime.now().strftime("snap_%H%M%S")
         print(f"camera {idx}: saved", camera.save(frame, name))
         print("markers", m)
+        calibration.print_marker_shift(m)
         return
     if args.cmd == "where":
         x, y = pixel_target(args)
@@ -136,7 +127,7 @@ def main():
         elif args.cmd == "taught":
             if len(args.vals) != 1:
                 raise SystemExit("usage: taught LABEL [--corrected]   (replays the taught joint angles)")
-            rec = taught(args.vals[0])
+            rec = teach.latest_record(args.vals[0])
             if args.corrected:
                 cmd, a, c = robot.move_angles_corrected(mc, rec["angles"], speed, target_coords=rec["coords"])
                 ok = True

@@ -1,0 +1,12 @@
+[project]
+name = "team-robot"
+version = "0.1.0"
+description = "TEAM: language-guided pick and place with a myCobot 280 M5 (Media & Cognition 2026)"
+requires-python = ">=3.12"
+
+[tool.setuptools]
+packages = ["team"]
+
+# scripts/test_*.py talk to the real arm; only tests/ is the offline test suite.
+[tool.pytest.ini_options]
+testpaths = ["tests"]

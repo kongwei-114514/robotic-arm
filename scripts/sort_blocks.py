@@ -8,7 +8,6 @@ import json
 import sys
 import time
 from dataclasses import dataclass
-from math import acos, atan2, cos, degrees, radians, sin, sqrt
 from pathlib import Path
 
 import cv2
@@ -20,28 +19,7 @@ from team import calibration as cal
 from team import camera, robot
 from team import kinematics as k
 from team.board_motion import check
-
-
-def calc(x, y, z, tilt=0, yaw=-45):
-    # desired free (uncompressed) lip center
-    l = 110.4
-    m = 96.0
-    t = radians(tilt)
-    rho2 = x * x + y * y - 63.4**2
-    if rho2 <= 0:
-        return None
-    rho = sqrt(rho2)
-    a = atan2(y, x) + atan2(63.4, rho)
-    r3 = rho - 75.05 * cos(t) - 121.84 * sin(t)
-    z3 = z - 139.32 - 75.05 * sin(t) + 121.84 * cos(t)
-    v = (z3 * z3 + r3 * r3 - l * l - m * m) / (2 * l * m)
-    if abs(v) > 1:
-        return None
-    c = -acos(v)
-    b = atan2(-r3, z3) - atan2(m * sin(c), l + m * cos(c))
-    return np.array(
-        [degrees(a), degrees(b), degrees(c), -90 + tilt - degrees(c + b), 0.0, degrees(a) + yaw]
-    ).round(2)
+from team.kinematics import ik_tip as calc
 
 
 def tip(q, dist=76.24):
