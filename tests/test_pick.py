@@ -1,11 +1,12 @@
 """Pick logic against a simulated arm and block, and the block locator on drawn cubes."""
 
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -21,13 +22,15 @@ class FakeArm:
     # reading - command at Z142_R4_C2 of data/calib/led_20261212_205629.jsonl
     SAG = np.array([-1.21, -0.68, -1.58, -1.43, -0.70, -0.51])
 
-    def __init__(self, top=119.5, sag=1.0, at=XY):
-        self.at = at
+    def __init__(self, top=119.5, sag=1.0, at=XY, follow=1.0):
+        self.at, self.follow = at, follow  # follow: part of the remaining way done between two readings
         self.q, self.top, self.sag = list(robot.HUB_ANGLES), top, self.SAG * sag
+        self.goal = self.q
         self.backlash, self.last = 0.0, list(robot.HUB_ANGLES)
         self.lowest, self.outputs, self.visited = 999.0, [], []
+        self.pump_on_z = []
 
-    def send_angles(self, target, speed):
+    def send_angles(self, target, speed, _async=False):
         target = np.array(target, float)
         q = target + self.sag
         if target[2] < self.last[2]:  # J3 stops elsewhere when it comes from the other side
@@ -37,11 +40,15 @@ class FakeArm:
         if z < self.top and np.linalg.norm(kinematics.fk(q)[:2] - self.at) < 25:
             lift = 0.7 * (self.top - z)  # the surface pushes straight up
             q = q + (kinematics.ik_tip(*self.at, 54) - kinematics.ik_tip(*self.at, 44)) / 10 * lift
-        self.q = q.tolist()
-        self.visited.append(self.q)
+        self.goal = q.tolist()
+        if self.follow == 1.0:
+            self.q = self.goal
+        self.visited.append(self.goal)
         self.lowest = min(self.lowest, float(kinematics.fk(q)[2]))
 
     def get_angles(self):
+        if self.follow < 1.0:
+            self.q = (np.array(self.q) + self.follow * np.subtract(self.goal, self.q)).tolist()
         return list(self.q)
 
     def get_coords(self):
@@ -49,9 +56,30 @@ class FakeArm:
 
     def set_basic_output(self, pin, value):
         self.outputs.append((pin, value))
+        if (pin, value) == (robot.PUMP_PIN, 0):
+            self.pump_on_z.append(self.get_coords()[2])
+
+    def set_fresh_mode(self, mode):
+        self.fresh_mode = mode
 
     def stop(self):
         raise AssertionError("the arm was stopped")
+
+
+class RecordedArm(FakeArm):
+    """Heights of a recorded run: command z -> reading. On the block it gives way by 0.3 mm per mm."""
+
+    def __init__(self, rows):
+        super().__init__()
+        low = min(rows)
+        rows = {200: (192.0,), **rows, low - 20: (rows[low][0] - 6.0,)}
+        self.zs, self.readings = sorted(rows), [rows[z][0] for z in sorted(rows)]
+
+    def send_angles(self, target, speed, _async=False):
+        x, y, z = kinematics.fk(target)
+        reading = float(np.interp(z, self.zs, self.readings))
+        self.q = kinematics.ik_tip(x, y, reading - 76.24).tolist()
+        self.lowest = min(self.lowest, reading)
 
 
 RECORDED = {  # runs of 2026-12-13, command z: (reading, tip error x, y)
@@ -91,9 +119,7 @@ class SimCase(unittest.TestCase):
         self.run_dir = Path(tmp.name)
 
     def job(self, arm):
-        job = picker.Picker(arm, Mock(), self.run_dir, self.info)
-        job.photo = Mock(return_value=None)
-        return job
+        return picker.Picker(arm, lambda: np.zeros((9, 16, 3), np.uint8), self.run_dir, self.info)
 
 
 class PickTest(SimCase):
@@ -111,7 +137,39 @@ class PickTest(SimCase):
                         job.place(XY)
                         self.assertFalse(job.maybe_held)
                         self.assertIn((robot.PUMP_PIN, 1), arm.outputs)
-                        self.assertGreaterEqual(arm.lowest, picker.FLOOR_Z - 0.5)
+                        self.assertGreaterEqual(arm.lowest, picker.LOWEST_Z)
+
+    def test_pump_starts_close_to_the_block_and_the_cup_is_pressed_on(self):
+        for sag in (0.3, 0.7, 1.0, 1.3):
+            for top in (118.5, 119.5, 121.0):
+                for follow in (1.0, 0.5, 0.3):  # 0.3: the arm trails the command by more than 2 mm
+                    with self.subTest(sag=sag, top=top, follow=follow):
+                        arm = FakeArm(top, sag, follow=follow)
+                        job = self.job(arm)
+                        self.assertTrue(job.pick(self.BLOCK))
+                        self.assertEqual(len(arm.pump_on_z), 1)
+                        self.assertLess(abs(arm.pump_on_z[0] - picker.HOVER_READ), 3)
+                        self.assertLess(arm.lowest, top - 2.5)
+                        self.assertGreaterEqual(arm.lowest, picker.LOWEST_Z)
+                        self.assertEqual(arm.fresh_mode, 0)
+                        record = json.loads([s for s in (job.run / "log.jsonl").read_text().splitlines() if '"descent"' in s][-1])
+                        push = top - (record["trace"][-1][0] + record["free"])
+                        self.assertTrue(9 < push < 15, push)
+
+    def test_arm_that_sinks_when_the_pump_starts_is_brought_back(self):
+        """2026-12-17: J4 dropped 10 deg on its own, the flange 13 mm, and the run was aborted."""
+        for drop in (5.0, 10.0):
+            with self.subTest(drop=drop):
+                arm = FakeArm()
+
+                def output(pin, value, arm=arm, original=arm.set_basic_output, drop=drop):
+                    original(pin, value)
+                    if (pin, value) == (robot.PUMP_PIN, 0):
+                        arm.q[3] -= drop
+
+                arm.set_basic_output = output
+                self.assertTrue(self.job(arm).pick(self.BLOCK))
+                self.assertNotIn((robot.PUMP_PIN, 1), arm.outputs)
 
     def test_a_few_mm_off_do_not_stop_the_pick(self):
         job = self.job(FakeArm())
@@ -128,15 +186,12 @@ class PickTest(SimCase):
         self.assertGreater(min(kinematics.fk(q)[2] for q in arm.visited[-2:]), 170)
         self.assertFalse(job.maybe_held)
 
-    def test_recorded_descents_stop_once_sealed(self):
+    def test_recorded_descents_are_pressed_on(self):
         for name, rows in RECORDED.items():
             with self.subTest(run=name):
-                job, z_of = self.job(Mock()), sorted(rows)
-                job.go = lambda xy, z, speed, min_z: (
-                    [0, 0, float(np.interp(z, z_of, [rows[k][0] for k in z_of]))], XY)
-                z, c, rise = job.descend(XY, picker.PRESS)
-                self.assertGreaterEqual(z, 118)
-                self.assertLess(c[2], 120)
+                arm = RecordedArm(rows)
+                self.assertTrue(self.job(arm).pick(self.BLOCK))
+                self.assertLess(arm.lowest, 118.5)
 
     def test_block_close_to_the_base_is_picked_with_a_lean(self):
         near = np.array([100.9, -104.4])
@@ -169,17 +224,19 @@ class PickTest(SimCase):
         self.assertEqual(arm.get_angles(), list(robot.HUB_ANGLES))
 
     def test_missing_block_stops_at_the_floor(self):
-        arm = FakeArm(top=50.0)
-        self.assertFalse(self.job(arm).pick(self.BLOCK))
-        self.assertGreaterEqual(arm.lowest, picker.FLOOR_Z - 0.5)
+        for follow in (1.0, 0.5, 0.3):
+            for sag in (0.3, 1.0, 1.3):
+                with self.subTest(follow=follow, sag=sag):
+                    arm = FakeArm(top=50.0, sag=sag, follow=follow)
+                    self.assertFalse(self.job(arm).pick(self.BLOCK))
+                    self.assertGreaterEqual(arm.lowest, picker.LOWEST_Z)
 
 
 class BinTest(SimCase):
     BINS = {"red": {"center": [137.8, -276.0], "deg": 52.8}, "green": {"center": [37.2, -200.6], "deg": 57.5},
             "gray": {"center": [289.0, -21.0], "deg": 48.1}, "on A": {"center": [196.0, 41.0], "deg": 56.0}}
 
-    def run_bin(self, arm, bin_, views=(True,)):
-        """`views`: what the camera reports each time it checks that the pick place is empty."""
+    def run_bin(self, arm, bin_):
         job, self.released = self.job(arm), []
         original = robot.pump_off
 
@@ -189,7 +246,7 @@ class BinTest(SimCase):
 
         with patch.object(robot, "pump_off", pump_off):
             self.assertTrue(job.pick(self.BLOCK))
-            return job.drop(bin_, self.BLOCK, Mock(side_effect=views))
+            return job.drop(bin_, self.BLOCK)
 
     def test_drops_into_every_bin(self):
         for name, bin_ in self.BINS.items():
@@ -205,14 +262,6 @@ class BinTest(SimCase):
         job, block = self.job(FakeArm(at=np.array(at))), {**self.BLOCK, "xy": list(at)}
         self.assertTrue(job.pick(block))
         self.assertTrue(job.drop({"center": [306.0, -28.0], "deg": 55.6}, block)["dropped"])
-
-    def test_hidden_view_does_not_release_the_block(self):
-        result = self.run_bin(FakeArm(), self.BINS["green"], [False, True])
-        self.assertTrue(result["dropped"])
-        self.assertLess(np.linalg.norm(self.released[0] - self.BINS["green"]["center"]), picker.BIN_TOLERANCE)
-
-    def test_block_left_on_the_board(self):
-        self.assertFalse(self.run_bin(FakeArm(), self.BINS["green"], [False, False])["picked"])
 
     def test_low_path_over_the_rim_is_refused(self):
         held = bins.Held(kinematics.ik_tip(*XY, 43), XY, 16.0, 76.24)

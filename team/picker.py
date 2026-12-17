@@ -3,7 +3,7 @@
 Deviations are normal here (joint backlash, sag, a bin that was nudged). The
 limits below follow from the sizes of the parts; inside them a deviation is
 corrected or only logged, never a reason to stop. What does stop the arm is what
-can break hardware: too low (FLOOR_Z), over the rim too low, joint limits,
+can break hardware: too low (LOWEST_Z), over the rim too low, joint limits,
 motion that does not follow the command.
 """
 import datetime
@@ -18,12 +18,16 @@ CUP_RADIUS = 10.0  # mm, estimated, not measured
 AIM_TOLERANCE = bins.BLOCK / 2 - CUP_RADIUS  # ~10 mm: the cup is still completely on the top face
 BIN_TOLERANCE = bins.HALF_OPEN - bins.BLOCK / 2  # 14 mm: the block still falls through the opening
 
-TRAVEL_Z = 200.0  # commanded flange height for moving sideways
-HOVER_Z = 160.0  # commanded; ~30 mm above a block top
-FREE_Z = 126.0  # readings above this are free air (tops are touched near 120)
-FLOOR_Z = 116.0  # lowest flange reading allowed (good picks: 117.4-118.9, cup compressed)
-TOUCH_MAX_Z = 122.0  # a rise above this height is joint backlash, not the block top
-PRESS = 3.0  # mm of rise that seals the cup (2026-12-12: 1.2-6.8)
+# Flange heights in mm. Every block top is touched near 120.
+TRAVEL_Z = 200.0  # commanded, for moving sideways
+HOVER_READ = 125.0  # reading, ~5 mm above a block top: the aim is corrected and the pump starts here
+STEP, STEP_TIME, STEP_SPEED = 1.0, 0.1, 20  # mm, s: the way down is one flowing motion, no waiting between the steps
+PUSH_TO = 108.0  # down to where the arm would be here without the block, 12 mm of push: 15 mm bent the
+#                  suction head on 2026-12-02, 7 mm only just held the block on 2026-12-17
+PLACE_TO = 112.0  # the same for putting a held block down
+PRESS = 3.0  # mm held up at the end = there is a block. On 2026-12-17 a block held the arm up by 5 mm. The steps on
+#              the way say nothing: the cup is soft, the arm moves ~0.8 mm per mm on a block as in free air
+LOWEST_Z = 104.0  # lowest reading allowed; the cup is then still 20 mm above the board
 TYPICAL_OFFSET = (2.7, -3.4)  # command correction every hover of 2026-12-13 started with
 PICK_JOINT_MAX = np.array([100.0, 100.0, 144.0, 130.0, 20.0, 170.0])
 CARRY_LOW, DROP_LOW = bins.RIM_H + 28, bins.RIM_H + 5  # lowest block corner: commanded while carrying, real when letting go
@@ -41,7 +45,7 @@ def lean_for(xy, tool, offset=TYPICAL_OFFSET):
     """
     x, y = np.asarray(xy) + offset
     for lean in LEANS:
-        q = [kinematics.ik_tip(x, y, z - tool, lean) for z in (FLOOR_Z, TRAVEL_Z)]
+        q = [kinematics.ik_tip(x, y, z - tool, lean) for z in (PUSH_TO, TRAVEL_Z)]
         if all(v is not None and np.all(np.abs(v) < PICK_JOINT_MAX - [0, 0, 2, 0, 0, 0]) for v in q):
             return lean
     return None
@@ -104,21 +108,22 @@ class Picker:
         robot.move_joints_safe(self.mc, robot.HUB_ANGLES, speed)
 
     def recover(self):
-        """After a skipped step: straight up from wherever the arm is, pump off, hub."""
+        """After a failed pick: pump off (the block still stands on the board), straight up, hub."""
+        self.release()
         a, c, tip = self.pose()
         if c[2] < 185:
             q = kinematics.ik_tip(*tip, TRAVEL_Z - self.tool, self.tilt)
             robot.move_joints_safe(self.mc, q, 12, min_z=c[2] - 4)
         self.hub(20)
-        self.release()
-
-    def photo(self, name):
-        frame = self.take_frame()
-        camera.write_jpg(self.run / f"{name}.jpg", frame)
-        return frame
 
     def correct(self, error):
         self.offset = np.clip(self.offset + error, -15, 15)
+
+    def suck(self):
+        self.mc.set_basic_output(robot.VALVE_PIN, 1)
+        robot.pump_on(self.mc)
+        time.sleep(0.5)
+        self.log("pump_on", coords=robot.read(self.mc.get_coords))
 
     def release(self):
         robot.pump_off(self.mc, release=0.7)
@@ -127,47 +132,62 @@ class Picker:
     # ------------------------------------------------------------ pick
 
     def hover(self, xy):
-        """Above the block, at most two corrections. Returns the remaining aim error (mm)."""
-        self.go(xy, TRAVEL_Z, 25, 170)
+        """To HOVER_READ above `xy`, at most two corrections there. Returns the remaining aim error (mm).
+
+        Keeps the command height `z` and the sag `free` (reading - command in free air) for `descend`.
+        """
+        c, tip = self.go(xy, TRAVEL_Z, 25, 170)
+        self.correct(np.asarray(xy) - tip)
+        self.z = round(HOVER_READ + min(TRAVEL_Z - c[2], 13.0), 1)  # the sag up there is about the sag down here
+        sags = []
         for i in range(3):
-            _, tip = self.go(xy, HOVER_Z, 15, HOVER_Z - 25)
+            c, tip = self.go(xy, self.z, 15, LOWEST_Z)
+            sags.append(c[2] - self.z)
+            self.free = float(np.mean(sags))  # it jumps by up to 2 mm
             error = np.asarray(xy) - tip
             if np.linalg.norm(error) < 2.0 or i == 2:
                 return float(np.linalg.norm(error))
             self.correct(error)
 
-    def descend(self, xy, press, z_stop=-np.inf):
-        """Straight down until the reading rises `press` mm over free air (or the command reaches z_stop).
+    def descend(self, xy, push_to):
+        """From the hover straight down in small quick steps to where the arm would be at `push_to` in free air.
 
-        Returns (command z, coords, rise), with rise None if there was no contact before FLOOR_Z.
+        Returns (coords, touched): touched if the arm ends at least PRESS mm higher than that.
         """
-        z, offsets = HOVER_Z, []
-        c, tip = self.go(xy, z, 12, FREE_Z)
-        while c[2] - 7 > FREE_Z:  # steps chosen by the READING: the sag low down varies from 0 to 13 mm
-            z -= 7
-            c, tip = self.go(xy, z, 12, FLOOR_Z)
-            offsets.append(c[2] - z)
-            error = np.asarray(xy) - tip  # joint backlash: what was right while hovering is off on the way down
-            if np.linalg.norm(error) > 1.5:
-                self.correct(error)
-        if len(offsets) < 2:
-            raise RuntimeError(f"too low to measure the free-air sag (reading {c[2]:.1f})")
-        # The sag jumps by up to 2 mm between steps, so the baseline is the largest sag seen near the block.
-        free, rise = min(offsets[-2:]), 0.0
-        while True:
-            if (rise >= press and c[2] < TOUCH_MAX_Z) or z <= z_stop:
-                return z, c, rise
-            step = 1.0 if c[2] < TOUCH_MAX_Z + 2 else 2.0
-            if min(c[2], z) - step < FLOOR_Z or z - step + free < FLOOR_Z - 4:
-                return z, c, rise if rise > 1.2 and c[2] < TOUCH_MAX_Z else None
-            z -= step
-            c, tip = self.go(xy, z, 8, FLOOR_Z - 0.5)
-            free = min(free, c[2] - z)
-            rise = c[2] - z - free
+        c, _ = self.go(xy, self.z, 8, LOWEST_Z)  # an arm that sank when the pump started comes back first
+        x, y = np.asarray(xy) + self.offset
+        lower = self.tool * (1 - np.cos(np.radians(self.tilt)))
+        trace, started = [(self.z, c[2])], time.time()
+        self.mc.set_fresh_mode(1)  # always the latest command: nothing may queue up
+        try:
+            for z in np.arange(self.z - STEP, push_to - self.free - STEP, -STEP):
+                tick = time.time()
+                q = kinematics.ik_tip(x, y, z - self.tool, self.tilt)
+                if q is None or np.any(np.abs(q) > PICK_JOINT_MAX):
+                    break
+                self.mc.send_angles(q.tolist(), STEP_SPEED, _async=True)  # the driver would wait up to 0.45 s for a reply
+                a = robot.read(self.mc.get_angles, tries=3)
+                if a is None:
+                    raise RuntimeError("no joint reading on the way down")
+                trace.append((float(z), float(kinematics.fk(a)[2]) + lower))
+                if trace[-1][1] < LOWEST_Z:
+                    self.log("sank", reading=trace[-1][1])
+                    break
+                time.sleep(max(0.0, STEP_TIME - (time.time() - tick)))
+        finally:
+            self.mc.set_fresh_mode(0)
+        seconds = time.time() - started
+        time.sleep(0.5)
+        _, c, _ = self.pose()
+        c = [c[0], c[1], c[2] + lower, *c[3:]]
+        rise = c[2] - trace[-1][0] - self.free
+        self.log("descent", free=round(self.free, 1), rise=round(float(rise), 1), seconds=round(seconds, 2), coords=c,
+                 trace=[[round(v, 1) for v in row] for row in trace])
+        return c, bool(rise >= PRESS)
 
     def up(self, xy):
-        self.go(xy, 140.0, 10, FLOOR_Z - 1)
-        self.go(xy, TRAVEL_Z, 20, FLOOR_Z - 1)
+        self.go(xy, 140.0, 10, LOWEST_Z)
+        self.go(xy, TRAVEL_Z, 20, LOWEST_Z)
 
     def pick(self, block):
         """Hover, suck, lift. Returns False if nothing was touched; whether the block came along is for the camera to say."""
@@ -179,31 +199,25 @@ class Picker:
             print(f"  aim off by {aim:.0f} mm: the cup would miss the top face", flush=True)
             self.log("missed", aim=aim)
             return False
-        self.mc.set_basic_output(robot.VALVE_PIN, 1)
-        robot.pump_on(self.mc)
-        z, c, rise = self.descend(xy, PRESS)
+        self.suck()
+        c, touched = self.descend(xy, PUSH_TO)
         self.contact_angles, _, tip = self.pose()
-        self.contact_z = z
-        self.log("contact", z=z, coords=c, rise=rise, aim=aim, tip_off=round(float(np.linalg.norm(tip - xy)), 1))
-        if rise is None:
+        self.log("contact", touched=touched, coords=c, aim=aim, tip_off=round(float(np.linalg.norm(tip - xy)), 1))
+        if not touched:
             print(f"  no contact down to {c[2]:.1f} mm", flush=True)
-            self.up(xy)
             robot.pump_off(self.mc)
+            self.up(xy)
             return False
         print(f"  contact at {c[2]:.1f} mm, cup {np.linalg.norm(tip - xy):.1f} mm from the block center", flush=True)
         self.maybe_held = True
         self.held = bins.Held(self.contact_angles, xy, block["deg"], self.tool)
-        time.sleep(0.6)
         self.up(xy)
         return True
 
     # ------------------------------------------------------------ put down
 
-    def drop(self, bin_, block, gone=lambda frame: True):
-        """Carry the held block over the bin and let go. `gone(frame)`: is the pick place empty?
-
-        Returns {"picked", "bin_error_mm", ...}.
-        """
+    def drop(self, bin_, block):
+        """Carry the held block over the bin and let go. Returns {"picked", "dropped", "bin_error_mm"}."""
         held, center = self.held, np.array(bin_["center"])
         lifted = robot.read(self.mc.get_angles)
         x, y = np.array(block["xy"]) * 150 / np.linalg.norm(block["xy"])
@@ -218,29 +232,17 @@ class Picker:
         for q in via:
             self.joints(q, 25, 195)
         a = self.joints(over, 25, 195)
-        if not gone(self.photo("over_bin")):  # not picked, or the arm hides the spot: look again from the hub
-            for q in (*via[::-1], retract):
-                self.joints(q, 25, 195)
-            bins.check_path(bin_, [retract, robot.HUB_ANGLES], held)
-            self.hub()
-            if not gone(self.photo("lifted")):
-                self.release()
-                return {"picked": False}
-            self.joints(retract, 25, 170)
-            for q in via:
-                self.joints(q, 25, 195)
-            a = self.joints(over, 25, 195)
+        camera.write_jpg(self.run / "over_bin.jpg", self.take_frame())  # only for the record
         # Correct position and sag once from the reading, then let go wherever that ends inside the tolerance.
         shift = back + (center + back - held.middle(a)[:2])
         low = DROP_LOW + (CARRY_LOW - held.corners(a)[:, 2].min())
         try:
             q = bins.over_bin(bin_, held, low, tilt, shift)
             bins.check_path(bin_, [a, q], held)
-            a = self.joints(q, 12, 195)
         except RuntimeError as exc:  # e.g. a far bin: no reach left for the correction
-            if "not reached" in str(exc) or "unexpected" in str(exc):
-                raise
             self.log("no_correction", reason=str(exc))
+        else:
+            a = self.joints(q, 12, 195)
         error = float(np.linalg.norm(held.middle(a)[:2] - center))
         print(f"  over the bin: block {error:.1f} mm from the middle of the opening", flush=True)
         if error > BIN_TOLERANCE:
@@ -258,8 +260,8 @@ class Picker:
 
     def place(self, xy):
         """Put the held block down with its center at `xy` on the board."""
-        self.go(xy, TRAVEL_Z, 20, 165)
-        _, c, _ = self.descend(np.asarray(xy), 1.5, z_stop=self.contact_z + 1)
+        self.hover(xy)
+        c, _ = self.descend(xy, PLACE_TO)
         self.release()
         self.log("placed", coords=c, xy=list(map(float, xy)))
         self.up(xy)

@@ -59,7 +59,7 @@ RELATIONS = {  # in the picture
     "lower": r"左下角?|右下角?|最?下[边面方]|最下|\b(lowest|lower|bottom)\b",
     "middle": r"中间的|中央的|\b(middle|central)\b",
 }
-PEOPLE = r"人类|人物|真人|男人|女人|小孩|孩子|婴儿|老人|同学|老师|(?<!器)人(?![形工])|\b(human|person|people|man|woman|boy|girl|child|kid|baby|hand|face)s?\b"
+PEOPLE = r"人类|人物|真人|男人|女人|小孩|孩子|婴儿|老人|同学|老师|(?<!器)人(?![形工])|\b(human|person|people|man|woman|boy|girl|child|kid|baby)s?\b"
 BLOCK = r"方块|积木|木块|方形|\b(blocks?|cubes?)\b"
 VERBS_EN = r"\b(please|can you|could you|put|place|move|pick up|pick|take|throw|drop|sort|pass|give|show|bring|get|me|the|a|an|and|it|that|which|is|of|with|one|picture|image|photo|on)\b"
 
@@ -116,8 +116,6 @@ def _destination(where):
 def parse(text):
     """Instruction -> Task. Raises Refused for people, ValueError if nothing can be understood."""
     clean = re.sub(r"[!！.。,，?？\"'“”‘’]", " ", text.strip().lower())
-    if not clean.strip():
-        raise ValueError("empty instruction")
     what, where = _split(clean)
     if re.search(PEOPLE, what):
         raise Refused("指令指向人，拒绝执行")

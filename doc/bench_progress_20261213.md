@@ -53,7 +53,6 @@
 |---|---|---|
 | 吸嘴离方块中心 | 9.5 mm | 方块半边长 19.5 mm − 吸盘半径约 10 mm（估计值，还没量） |
 | 方块离桶口中心 | 14 mm | 桶口半宽 33.5 mm − 方块半边长 19.5 mm |
-| 摄像头挪动 | 9.5 mm（折算到台面） | 同第一行；超过也只提示，不要求重新标定 |
 
 只有会损坏硬件的情况才硬停：法兰低于 116 mm、从桶沿上方过得太低、关节超限、实际运动和指令不符。
 
@@ -104,6 +103,6 @@ python scripts/sort_blocks.py --scene data/captures/sort_board.jpg --reference d
 ## 下次上机顺序
 
 1. 选择 Transponder → USB UART 后运行 `python scripts/check_stationary.py`。读取实际关节角与定位码，核对末端空载、桶口、线管和返程空间。此命令不动关节、不开泵。
-2. 不用每次重新标定。`main.py` 发现画面偏移折算超过约 10 mm 时会提示，抓空了再重跑（步骤见[标定方案](teaching_calibration.md)第 2.2 节）。
+2. 不用每次重新标定。程序不再自动检查画面偏移；摄像头真被挪动时由人决定手动重标（步骤见[标定方案](teaching_calibration.md)第 2.2 节）。
 3. 用 `python main.py "指令"` 换方块、换摆法、换桶连续测试，结果会记进 `runs/trials.jsonl`。
 4. 试还没上过实机的：放到台面中间、木板最下面一排的方块（倾斜 8–20°）。

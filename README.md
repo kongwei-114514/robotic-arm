@@ -74,11 +74,10 @@ python scripts/check_stationary.py
 
 | 想做什么 | 命令 |
 |---|---|
-| 看状态 / 拍一张图（顺便检查标定有没有偏） | `python scripts/arm_cli.py status` / `snap --name test` |
+| 看状态 / 拍一张图 | `python scripts/arm_cli.py status` / `snap --name test` |
 | 去中转点 / 回零位 | `python scripts/arm_cli.py hub` / `home` |
 | 开关吸泵 | `python scripts/arm_cli.py pump on` / `pump off` |
-| 检查现有标定还准不准（2 个高位点） | `python scripts/led_calibrate.py --check` |
-| 重跑 48 点标定，再拟合 | `python scripts/led_calibrate.py --replay --zone-clear`，然后 `python scripts/fit_calibration.py` |
+| 摄像头被挪动后手动重标：跑 48 点，再拟合 | `python scripts/led_calibrate.py --replay --zone-clear`，然后 `python scripts/fit_calibration.py` |
 | 人递方块，测试放置路线 | `python scripts/place_test.py bin_D` |
 
 每个脚本都支持 `--help`，开头的说明里写了安全要求。
@@ -93,8 +92,8 @@ python scripts/check_stationary.py
 ├── team/                      # 共享代码（Python 包）
 │   ├── config.py              # 本机设置、自动识别串口、按 USB 标识选摄像头
 │   ├── robot.py               # 连接、移动（move_joints_safe：先检查路径再动，边动边看）、吸泵、LED、带接触检测的下降
-│   ├── camera.py              # 常开摄像头、经过校验的画面、定位码、中文路径安全地存图
-│   ├── calibration.py         # LED 检测、相机模型、像素 ↔ 机械臂坐标、定位码偏移检查
+│   ├── camera.py              # 常开摄像头（黑屏会自动重开）、定位码、中文路径安全地存图
+│   ├── calibration.py         # LED 检测、相机模型、像素 ↔ 机械臂坐标
 │   ├── kinematics.py          # 正运动学、关节路径检查
 │   ├── teach.py               # 读写示教记录和放置路线
 │   ├── language.py            # 中英文指令 → 目标、颜色、方位、目的地（规则 + 词表）
@@ -103,6 +102,7 @@ python scripts/check_stationary.py
 │   ├── bins.py                # 从照片找桶，生成并检查投桶路线
 │   ├── picker.py              # 抓取、投桶、放到台面；容忍值集中在文件开头
 │   └── board_motion.py, rose.py  # 12 月 12 日实验专用：限定范围的运动、玫瑰检测
+├── .claude/skills/local-sort/ # 本地分拣流程的规范：离线验证、上机、记录成绩（Claude Code 会自动读）
 ├── scripts/
 │   ├── arm_cli.py             # 单步控制：看 / 动 / 吸泵 / LED / 示教 / 按像素悬停
 │   ├── check_env.py, check_stationary.py, test_*.py, reset_arm.py   # 硬件检查和回零
@@ -141,4 +141,4 @@ python scripts/check_stationary.py
 - 放松舵机前必须有人扶住机械臂。
 - 没有示教过高度的地方，不允许往下探。
 - 末端在低处时，先抬高再回零。
-- 标定之后不要碰摄像头；碰过就跑 `led_calibrate.py --check`。
+- 标定已经定下来，不反复调，程序也不再自动检查。平均误差 1 mm 以内就继续用；摄像头真被挪动时肉眼看得出来，由人决定手动重标（见 [标定方案](doc/teaching_calibration.md) 第 2.4 节）。

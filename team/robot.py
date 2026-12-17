@@ -30,6 +30,10 @@ HUB_ANGLES = (24.16, 10.72, -71.71, -31.28, 0.26, -19.07)
 LED_ON, LED_OFF = (0, 255, 0), (0, 0, 0)
 
 
+class Blocked(RuntimeError):
+    """The arm does not follow the command: it hit something or a servo gave way. Trying again would hit it again."""
+
+
 def fmt(v):
     return "(" + ", ".join(f"{x:.1f}" for x in v) + ")"
 
@@ -105,14 +109,17 @@ def goto(mc, target, speed, mode=0, timeout=15.0, min_time=0.6):
     return wait_settled(mc, target, timeout)
 
 
-def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=6.0, tol=5.0, timeout=25.0):
+def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=15.0, tol=5.0, timeout=25.0, tries=3):
     """Joint move that is checked before it starts and watched while it runs.
 
     `min_z` is the lowest flange height allowed, sag included (the arm sits up
     to 13 mm below the command): refuses without motion if forward kinematics
-    predicts a lower path, and stops the arm if a reading gets there. Also stops
-    if a joint leaves the start-target range by more than `margin` deg, or ends
-    more than `tol` deg from the target. Returns (angles, coords) once settled.
+    predicts a lower path, and stops the arm if a reading gets there. An arm
+    that has already sunk below `min_z` may still move, as long as it goes up.
+    A joint that ends more than `tol` deg from the target (it sagged or was
+    nudged) is sent there again, up to `tries` times. What stops the arm is a
+    joint more than `margin` deg outside the start-target range, or one that
+    never arrives. Returns (angles, coords) once settled.
     """
     from .kinematics import fk, joint_path
 
@@ -120,6 +127,9 @@ def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=6.0, tol=5.0, tim
     if start is None:
         raise RuntimeError("no joint reading - not moving")
     target = [float(v) for v in target]
+    height = float(fk(start)[2])
+    if height < min_z:
+        min_z = height - 3
     low = float(joint_path(start, target)[:, 2].min())
     if low < min_z:
         raise RuntimeError(f"not moving: the path would dip to z={low:.0f} (< {min_z:.0f})")
@@ -127,19 +137,22 @@ def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=6.0, tol=5.0, tim
     lo = [min(a, b) - margin for a, b in zip(start, target)]
     hi = [max(a, b) + margin for a, b in zip(start, target)]
     try:
-        mc.send_angles(target, int(speed))
-        t0, still, prev = time.time(), 0, start
-        while time.time() - t0 < timeout:
-            time.sleep(0.15)
-            a = read(mc.get_angles)
-            if a is None or any(not l <= v <= h for l, v, h in zip(lo, a, hi)) or fk(a)[2] < min_z:
-                raise RuntimeError(f"unexpected motion, angles {a}")
-            still = still + 1 if max(abs(x - y) for x, y in zip(a, prev)) < 0.15 else 0
-            prev = a
-            if time.time() - t0 > settle and still >= 4:
+        for _ in range(tries):
+            mc.send_angles(target, int(speed))
+            t0, still, prev = time.time(), 0, start
+            while time.time() - t0 < timeout:
+                time.sleep(0.15)
+                a = read(mc.get_angles)
+                if a is None or any(not l <= v <= h for l, v, h in zip(lo, a, hi)) or fk(a)[2] < min_z:
+                    raise Blocked(f"unexpected motion, angles {a}")
+                still = still + 1 if max(abs(x - y) for x, y in zip(a, prev)) < 0.15 else 0
+                prev = a
+                if time.time() - t0 > settle and still >= 4:
+                    break
+            if max(abs(x - y) for x, y in zip(prev, target)) <= tol:
                 break
-        if max(abs(x - y) for x, y in zip(prev, target)) > tol:
-            raise RuntimeError(f"target {target} not reached, angles {prev}")
+        else:
+            raise Blocked(f"target {target} not reached, angles {prev}")
     except BaseException:
         mc.stop()
         raise

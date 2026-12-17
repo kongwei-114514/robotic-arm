@@ -3,8 +3,8 @@
     python scripts/check_stationary.py          # read only, save a local board photo
     python scripts/check_stationary.py --blink  # also blink the green Atom LED
 
-No arm movement, pump, servo changes or calibration files. Keep at least one
-board marker visible. The optional blink leaves the Atom LED green.
+No arm movement, pump, servo changes or calibration files. The optional
+blink leaves the Atom LED green.
 """
 import argparse
 import sys
@@ -34,8 +34,6 @@ def main():
         print(f"angles {angles}\ncoords {coords}")
         if not angles or not coords:
             raise SystemExit("Missing pose data. Check Transponder > USB UART and Atom power.")
-        if not set(markers).intersection(camera.KNOWN_MARKERS):
-            raise SystemExit("Uncover marker 2 (top left) or 1 (bottom right).")
         captures = ROOT / "data" / "captures"
         print(camera.write_jpg(captures / "overhead_check.jpg", frame))
         if not args.blink:

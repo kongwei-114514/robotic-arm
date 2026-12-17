@@ -36,9 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import calibration, camera, robot, teach  # noqa: E402
-
-HOVER_LIMITS = {"x": (140.0, 280.0), "y": (-120.0, 120.0)}
+from team import blocks, calibration, camera, picker, robot, teach  # noqa: E402
 
 
 def report(tag, angles, coords, reached, target=None):
@@ -88,11 +86,11 @@ def main():
     speed = max(1, min(args.speed, 40))
 
     if args.cmd == "snap":
-        frame, idx, m = camera.grab_board(args.index)
+        with camera.Camera(args.index) as cam:
+            frame, idx = cam.frame(), cam.index
         name = args.name or datetime.datetime.now().strftime("snap_%H%M%S")
         print(f"camera {idx}: saved", camera.save(frame, name))
-        print("markers", m)
-        calibration.print_marker_shift(m)
+        print("markers", camera.markers(frame))
         return
     if args.cmd == "where":
         x, y = pixel_target(args)
@@ -152,10 +150,11 @@ def main():
             print("led", args.vals[0])
         elif args.cmd == "hover-pixel":
             x, y = pixel_target(args)
-            for name, val in (("x", x), ("y", y)):
-                lo, hi = HOVER_LIMITS[name]
-                if not lo <= val <= hi:
-                    raise SystemExit(f"{name}={val:.1f} is outside {HOVER_LIMITS[name]} - not moving")
+            (u, v), (x0, y0, x1, y1) = map(float, args.vals), blocks.ZONE_PX
+            if not (x0 <= u <= x1 and y0 <= v <= y1):
+                raise SystemExit("this pixel is not on the wooden board: the arm would come down on a bin")
+            if picker.lean_for((x, y), 76.24, (0, 0)) != 0:
+                raise SystemExit(f"({x:.0f}, {y:.0f}) mm is out of reach with the tool upright")
             z = args.contact_z + max(args.above, 20.0)
             print(f"pixel ({args.vals[0]}, {args.vals[1]}) -> hover at measured ({x:.1f}, {y:.1f}, {z:.1f})")
             robot.leave_home(mc, speed)
@@ -179,7 +178,8 @@ def main():
                 raise SystemExit("usage: record LABEL [--note TEXT] [--snap]")
             image = None
             if args.snap:
-                frame, _, _ = camera.grab_board()
+                with camera.Camera() as cam:
+                    frame = cam.frame()
                 image = str(camera.save(frame, f"teach_{args.vals[0]}").relative_to(camera.ROOT))
             rec = robot.record(mc, args.vals[0], note=args.note, image=image)
             print("recorded ->", robot.TEACH_FILE.relative_to(camera.ROOT))

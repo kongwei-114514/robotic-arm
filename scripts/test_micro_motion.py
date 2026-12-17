@@ -108,9 +108,11 @@ def main():
     except KeyboardInterrupt:
         print("\nCtrl+C - stopping arm")
         mc.stop()
-    finally:
+    else:
         mc.send_angles(start, speed)
-        end = wait_pose(mc, start)
+        wait_pose(mc, start)
+    finally:
+        end = read_angles(mc)
         err = [round(e - s, 2) for e, s in zip(end, start)]
         print("\nJoint  start     target    reached   time  result")
         for j, s, t, r, dt, res in results:
