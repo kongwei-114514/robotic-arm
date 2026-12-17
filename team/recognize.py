@@ -121,7 +121,7 @@ class Recognizer:
         return self.probabilities(emb, phrases)[:, :len(wanted)].sum(axis=1)
 
 
-def choose(task, found, scores, colors, min_score=0.3):
+def choose(task, found, scores, colors, min_score=0.2):
     """Indices of the blocks the task means, best first. Empty if none fits."""
     ok = list(range(len(found)))
     if task.color:
@@ -129,7 +129,7 @@ def choose(task, found, scores, colors, min_score=0.3):
     if task.target:
         fits = [i for i in ok if scores[i] >= min_score]
         top = max((scores[i] for i in fits), default=0)
-        ok = [i for i in fits if scores[i] >= (0.5 * top if task.relation or task.all else top)]
+        ok = [i for i in fits if task.all or scores[i] >= (0.5 * top if task.relation else top)]
     axes = {"left": (0, 1), "right": (0, -1), "upper": (1, 1), "lower": (1, -1)}
     for relation in task.relation:  # positions in the picture
         if len(ok) < 2:

@@ -27,7 +27,6 @@ from team.recognize import Recognizer, choose, cube_color, face_image
 
 EMPTY = ROOT / "data" / "captures" / "empty_board.jpg"
 TRIALS = ROOT / "runs" / "trials.jsonl"
-PX_PER_MM = 4.2
 
 
 class Failed(Exception):
@@ -78,12 +77,8 @@ class Scene:
                 if b["slot"] == name:
                     return b
             raise Failed(f"{name} 位置上没有桶")
-        marks = camera.markers(self.frame)
-        if not all(k in marks for k in camera.KNOWN_MARKERS):
-            marks = self.info["markers"]
-            marks = {int(k): v for k, v in marks.items()}
-        uv = np.mean([marks[k] for k in camera.KNOWN_MARKERS], axis=0)
-        return self.model.to_plane([uv], calibration.surface_z(blocks.CONTACT_Z, self.info["led_to_tip_mm"]))[0]
+        board = calibration.surface_z(blocks.CONTACT_Z, self.info["led_to_tip_mm"]) - bins.BLOCK
+        return self.model.to_plane(list(self.info["markers_at_calibration"].values()), board).mean(axis=0)
 
     def picture(self, chosen=()):
         import cv2
@@ -104,9 +99,16 @@ def carry_out(text, scene, look, arm=None):
     """One instruction. `look()` takes a new picture -> Scene. Returns a list of results (one per block)."""
     task = language.parse(text)
     print(f"  task: {task.target or task.color or 'any'} {'/'.join(task.relation)} {'(all)' if task.all else ''} -> {task.destination or '(no destination)'}")
-    results, count = [], 1
+    results, count, failed = [], 1, []
     while True:
-        chosen = scene.select(task) if not results else _again(scene, task)
+        try:
+            chosen = [c for c in scene.select(task) if all(_apart(c[0]["xy"], xy) > bins.BLOCK / 2 for xy in failed)]
+        except Failed:
+            if not results:
+                raise
+            chosen = []
+        if not chosen:  # fewer than were chosen at the start
+            return [*results, {"ok": False, "reason": "剩下的方块里没有符合的了"}]
         if not results:
             count = len(chosen) if task.all else 1
         shown = [c[0] for c in (chosen if task.all else chosen[:1])]
@@ -119,17 +121,22 @@ def carry_out(text, scene, look, arm=None):
                 print(f"  -> to {where if isinstance(where, dict) else where.round(1).tolist()}")
             return [{"block": n, "score": round(s, 2), "box": _box(scene, b)} for b, n, s in (chosen if task.all else chosen[:1])]
         block, name, score = chosen[0]
-        result, scene = _move(arm, scene, look, task, block, name)
+        try:
+            result, scene, block = _move(arm, scene, look, task, block)
+        except (Failed, picker.Unreachable) as exc:
+            if arm.maybe_held or count == 1:
+                raise
+            print(f"  {exc}", flush=True)
+            result, scene = {"ok": False, "reason": str(exc)}, look("again")
         results.append({"block": name, "score": round(score, 2), **result})
-        if len(results) >= count or not result["ok"]:
+        if len(results) >= count:
             return results
+        if not result["ok"]:
+            failed.append(block["xy"])  # leave it, go on with the others
 
 
-def _again(scene, task):
-    try:
-        return scene.select(task)
-    except Failed:
-        raise Failed("剩下的方块里没有符合的了") from None
+def _apart(a, b):
+    return float(np.linalg.norm(np.subtract(a, b)))
 
 
 def _box(scene, block):
@@ -139,38 +146,45 @@ def _box(scene, block):
     return [*np.floor(p.min(axis=0)).astype(int).tolist(), *np.ceil(p.max(axis=0)).astype(int).tolist()]
 
 
-def _move(arm, scene, look, task, block, name):
-    """Pick `block` and bring it to the task's destination, with one retry. Returns (result, new Scene)."""
+def _move(arm, scene, look, task, block):
+    """Pick `block` and bring it to the task's destination, with one retry. Returns (result, new Scene, block)."""
     started = time.time()
     for attempt in (1, 2):
         where = scene.destination(task)
-
-        def gone(frame, block=block):
-            return picker.spot_is_clear(frame, look.empty, scene.model, scene.info, block)
-
-        touched = arm.pick(block)
+        result = {"picked": False}
+        try:
+            touched = arm.pick(block)
+            if not touched:
+                arm.hub()
+        except (picker.Unreachable, RuntimeError) as exc:
+            if arm.maybe_held or isinstance(exc, robot.Blocked):
+                raise
+            print(f"  {exc}", flush=True)
+            arm.recover()
+            touched, result = False, {"picked": False, "reason": str(exc)}
         if touched and isinstance(where, dict):
-            result = arm.drop(where, block, gone)
+            result = arm.drop(where, block)
         elif touched:
             arm.place(where)
             result = {"picked": True, "dropped": True}
-        else:
-            arm.hub()
-            result = {"picked": False}
         scene = look(f"after_{attempt}")
         ok = bool(result.get("dropped"))
-        if ok and not isinstance(where, dict):
-            spot = min((np.linalg.norm(np.subtract(b["xy"], where)) for b in scene.blocks), default=np.inf)
-            result["off_mm"] = round(float(spot), 1)
+        if ok and isinstance(where, dict):  # is the pick place empty, or did the cup go to the bin without the block?
+            ok = picker.spot_is_clear(scene.frame, look.empty, scene.model, scene.info, block)
+            result.update(picked=ok, dropped=ok)
+        elif ok:
+            spot = min((_apart(b["xy"], where) for b in scene.blocks), default=np.inf)
+            result["off_mm"] = round(spot, 1)
             ok = spot < 15
         result.update(ok=ok, attempts=attempt, seconds=round(time.time() - started, 1))
         if ok or attempt == 2:
-            return result, scene
+            return result, scene, block
         print("  没有成功，重新定位再试一次", flush=True)
-        again = [b for b, n in zip(scene.blocks, scene.names) if n[0] == name]
-        if not again:
-            return result, scene
-        block = min(again, key=lambda b: np.linalg.norm(np.subtract(b["xy"], block["xy"])))
+        spots = [block["xy"], where] if "off_mm" in result else [block["xy"]]  # it stands at one of these, whatever CLIP calls it now
+        dist, near = min(((_apart(b["xy"], s), i) for i, b in enumerate(scene.blocks) for s in spots), default=(np.inf, 0))
+        if dist > bins.BLOCK / 2:
+            return result, scene, block
+        block = scene.blocks[near]
 
 
 def main():
@@ -198,10 +212,6 @@ def main():
         scene = Scene(take(), look.empty, model, info, clip)
         scene.run = run / f"{look.n:02d}"
         camera.write_jpg(scene.run / f"{name}.jpg", scene.frame)
-        shift = calibration.marker_shift(camera.markers(scene.frame), info)
-        far = max((float(np.hypot(*d)) / PX_PER_MM for d in shift.values()), default=0.0)
-        if far > picker.AIM_TOLERANCE:
-            print(f"  注意：画面比标定时偏了约 {far:.0f} mm，超过方块容忍的 {picker.AIM_TOLERANCE:.0f} mm，可能抓空")
         return scene
 
     look.empty, look.n = camera.imread_unicode(args.empty), 1
@@ -228,8 +238,8 @@ def main():
                 record["ok"] = all(r.get("ok", True) for r in record["results"])
             except (language.Refused, ValueError, Failed, picker.Unreachable) as exc:
                 print(f"  不执行：{exc}")
-                if arm:
-                    arm.recover()
+                if arm and arm.maybe_held:
+                    raise
                 record.update(ok=False, refused=str(exc))
             print(f"  result: {json.dumps(record.get('results', record.get('refused')), ensure_ascii=False)}", flush=True)
             with (run / "results.jsonl").open("a", encoding="utf-8") as f:

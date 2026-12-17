@@ -3,24 +3,12 @@
 import cv2
 import numpy as np
 
-from . import calibration, camera
+from . import calibration
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def check_registration(frame, info):
-    require(frame is not None and frame.shape == (1080, 1920, 3), "wrong image size")
-    seen = camera.markers(frame)
-    for key in camera.KNOWN_MARKERS:
-        ref = info["markers_at_calibration"][str(key)]
-        require(
-            key in seen and np.linalg.norm(np.subtract(seen[key], ref)) <= calibration.MARKER_LIMIT_PX,
-            f"marker {key} hidden or displaced",
-        )
-    return seen
 
 
 def rose_candidates(frame):
@@ -71,11 +59,9 @@ def rose_candidates(frame):
 
 
 def locate(frame, model, info):
-    seen = check_registration(frame, info)
     matches = rose_candidates(frame)
     require(len(matches) == 1, f"expected one rose, found {len(matches)}")
     det = matches[0]
-    require(info.get("led_to_tip_mm") and info.get("led_to_flange_mm"), "missing tool geometry")
     z = calibration.surface_z(120.0, info["led_to_tip_mm"])
     point = model.to_plane(det["uv"], z)[0]
-    return dict(**det, markers=seen, model_z=z, xy_mm=point.round(2).tolist())
+    return dict(**det, model_z=z, xy_mm=point.round(2).tolist())

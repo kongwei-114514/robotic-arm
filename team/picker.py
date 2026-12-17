@@ -108,18 +108,13 @@ class Picker:
         robot.move_joints_safe(self.mc, robot.HUB_ANGLES, speed)
 
     def recover(self):
-        """After a skipped step: straight up from wherever the arm is, pump off, hub."""
+        """After a failed pick: pump off (the block still stands on the board), straight up, hub."""
+        self.release()
         a, c, tip = self.pose()
         if c[2] < 185:
             q = kinematics.ik_tip(*tip, TRAVEL_Z - self.tool, self.tilt)
             robot.move_joints_safe(self.mc, q, 12, min_z=c[2] - 4)
         self.hub(20)
-        self.release()
-
-    def photo(self, name):
-        frame = self.take_frame()
-        camera.write_jpg(self.run / f"{name}.jpg", frame)
-        return frame
 
     def correct(self, error):
         self.offset = np.clip(self.offset + error, -15, 15)
@@ -210,8 +205,8 @@ class Picker:
         self.log("contact", touched=touched, coords=c, aim=aim, tip_off=round(float(np.linalg.norm(tip - xy)), 1))
         if not touched:
             print(f"  no contact down to {c[2]:.1f} mm", flush=True)
-            self.up(xy)
             robot.pump_off(self.mc)
+            self.up(xy)
             return False
         print(f"  contact at {c[2]:.1f} mm, cup {np.linalg.norm(tip - xy):.1f} mm from the block center", flush=True)
         self.maybe_held = True
@@ -221,11 +216,8 @@ class Picker:
 
     # ------------------------------------------------------------ put down
 
-    def drop(self, bin_, block, gone=lambda frame: True):
-        """Carry the held block over the bin and let go. `gone(frame)`: is the pick place empty?
-
-        Returns {"picked", "bin_error_mm", ...}.
-        """
+    def drop(self, bin_, block):
+        """Carry the held block over the bin and let go. Returns {"picked", "dropped", "bin_error_mm"}."""
         held, center = self.held, np.array(bin_["center"])
         lifted = robot.read(self.mc.get_angles)
         x, y = np.array(block["xy"]) * 150 / np.linalg.norm(block["xy"])
@@ -240,29 +232,17 @@ class Picker:
         for q in via:
             self.joints(q, 25, 195)
         a = self.joints(over, 25, 195)
-        if not gone(self.photo("over_bin")):  # not picked, or the arm hides the spot: look again from the hub
-            for q in (*via[::-1], retract):
-                self.joints(q, 25, 195)
-            bins.check_path(bin_, [retract, robot.HUB_ANGLES], held)
-            self.hub()
-            if not gone(self.photo("lifted")):
-                self.release()
-                return {"picked": False}
-            self.joints(retract, 25, 170)
-            for q in via:
-                self.joints(q, 25, 195)
-            a = self.joints(over, 25, 195)
+        camera.write_jpg(self.run / "over_bin.jpg", self.take_frame())  # only for the record
         # Correct position and sag once from the reading, then let go wherever that ends inside the tolerance.
         shift = back + (center + back - held.middle(a)[:2])
         low = DROP_LOW + (CARRY_LOW - held.corners(a)[:, 2].min())
         try:
             q = bins.over_bin(bin_, held, low, tilt, shift)
             bins.check_path(bin_, [a, q], held)
-            a = self.joints(q, 12, 195)
         except RuntimeError as exc:  # e.g. a far bin: no reach left for the correction
-            if "not reached" in str(exc) or "unexpected" in str(exc):
-                raise
             self.log("no_correction", reason=str(exc))
+        else:
+            a = self.joints(q, 12, 195)
         error = float(np.linalg.norm(held.middle(a)[:2] - center))
         print(f"  over the bin: block {error:.1f} mm from the middle of the opening", flush=True)
         if error > BIN_TOLERANCE:
@@ -280,7 +260,6 @@ class Picker:
 
     def place(self, xy):
         """Put the held block down with its center at `xy` on the board."""
-        self.go(xy, TRAVEL_Z, 20, 165)
         self.hover(xy)
         c, _ = self.descend(xy, PLACE_TO)
         self.release()

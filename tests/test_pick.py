@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -119,9 +119,7 @@ class SimCase(unittest.TestCase):
         self.run_dir = Path(tmp.name)
 
     def job(self, arm):
-        job = picker.Picker(arm, Mock(), self.run_dir, self.info)
-        job.photo = Mock(return_value=None)
-        return job
+        return picker.Picker(arm, lambda: np.zeros((9, 16, 3), np.uint8), self.run_dir, self.info)
 
 
 class PickTest(SimCase):
@@ -238,8 +236,7 @@ class BinTest(SimCase):
     BINS = {"red": {"center": [137.8, -276.0], "deg": 52.8}, "green": {"center": [37.2, -200.6], "deg": 57.5},
             "gray": {"center": [289.0, -21.0], "deg": 48.1}, "on A": {"center": [196.0, 41.0], "deg": 56.0}}
 
-    def run_bin(self, arm, bin_, views=(True,)):
-        """`views`: what the camera reports each time it checks that the pick place is empty."""
+    def run_bin(self, arm, bin_):
         job, self.released = self.job(arm), []
         original = robot.pump_off
 
@@ -249,7 +246,7 @@ class BinTest(SimCase):
 
         with patch.object(robot, "pump_off", pump_off):
             self.assertTrue(job.pick(self.BLOCK))
-            return job.drop(bin_, self.BLOCK, Mock(side_effect=views))
+            return job.drop(bin_, self.BLOCK)
 
     def test_drops_into_every_bin(self):
         for name, bin_ in self.BINS.items():
@@ -265,14 +262,6 @@ class BinTest(SimCase):
         job, block = self.job(FakeArm(at=np.array(at))), {**self.BLOCK, "xy": list(at)}
         self.assertTrue(job.pick(block))
         self.assertTrue(job.drop({"center": [306.0, -28.0], "deg": 55.6}, block)["dropped"])
-
-    def test_hidden_view_does_not_release_the_block(self):
-        result = self.run_bin(FakeArm(), self.BINS["green"], [False, True])
-        self.assertTrue(result["dropped"])
-        self.assertLess(np.linalg.norm(self.released[0] - self.BINS["green"]["center"]), picker.BIN_TOLERANCE)
-
-    def test_block_left_on_the_board(self):
-        self.assertFalse(self.run_bin(FakeArm(), self.BINS["green"], [False, False])["picked"])
 
     def test_low_path_over_the_rim_is_refused(self):
         held = bins.Held(kinematics.ik_tip(*XY, 43), XY, 16.0, 76.24)

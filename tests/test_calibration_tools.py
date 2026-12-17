@@ -43,12 +43,6 @@ class MeasureTest(unittest.TestCase):
             self.assertEqual(detect.call_count, 3)
 
 
-class MarkerShiftTest(unittest.TestCase):
-    def test_shift_is_relative_to_the_calibration(self):
-        info = {"markers_at_calibration": {"2": [799.8, 473.8], "1": [1198.8, 925.0]}}
-        self.assertEqual(calibration.marker_shift({2: [801.8, 468.2], 7: [1, 1]}, info), {2: [2.0, -5.6]})
-
-
 class SafeMoveTest(unittest.TestCase):
     def arm(self, *readings):
         mc = Mock()

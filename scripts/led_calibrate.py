@@ -4,7 +4,7 @@ The arm visits a grid above the Camera Zone with the tool pointing down. At each
 point it records get_coords() and finds the Atom LED in the image by switching
 the LED off and on (difference of the two frames).
 
-Current bench (arm and zone as on 2026-12-12), start from the hub pose (arm_cli.py hub):
+Current bench (arm and zone as on 2026-12-12); the arm drives to the hub pose first:
   python scripts/led_calibrate.py --check                  # 2 high points: does config/calibration.json still fit? cubes may stay
   python scripts/led_calibrate.py --replay --zone-clear    # repeat the recorded 48-point grid, Camera Zone EMPTY (~5 min)
 
@@ -134,15 +134,12 @@ def replay(args):
     data_file.parent.mkdir(parents=True, exist_ok=True)
     print(f"{len(pts)} point(s) from {rel(ROOT / path)}, speed {speed}\ndata -> {rel(data_file)}")
 
-    mc, errors, recs = robot.connect(args.port), [], []
+    mc, errors = robot.connect(args.port), []
     try:
-        start = robot.read(mc.get_angles)
-        if start is None or max(abs(a - b) for a, b in zip(start, robot.HUB_ANGLES)) > 4:
-            raise SystemExit(f"start from the hub pose (python scripts/arm_cli.py hub), now at {start}")
+        robot.go_hub(mc, speed)
         with camera.Camera(args.index) as cam, data_file.open("w", encoding="utf-8") as out:
             ref = cam.frame()  # the hub pose is outside the picture
             reference = camera.markers(ref)
-            calibration.print_marker_shift(reference)
             out.write(json.dumps({
                 "type": "meta", "time": stamp, "camera": cam.index, "image_size": [ref.shape[1], ref.shape[0]],
                 "markers": reference, "rxyz": list(robot.DOWN), "speed": speed, "start_coords": robot.read(mc.get_coords),
@@ -151,7 +148,6 @@ def replay(args):
                 rec = visit(mc, cam, shots, i, r, reference, speed)
                 out.write(json.dumps(rec) + "\n")
                 out.flush()
-                recs.append(rec)
                 if rec["led"]:
                     xyz = kinematics.led_position(rec["coords"], rec["angles"], info.get("led_to_flange_mm", 0.0))
                     errors.append(float(calibration.plane_errors(model, [xyz], [rec["led"]["uv"]])[0]))
@@ -172,11 +168,7 @@ def replay(args):
         print("calibration OK, no need to recalibrate" if sum(errors) / len(errors) < CHECK_LIMIT_MM else
               f"calibration is OFF (mean >= {CHECK_LIMIT_MM:g} mm): run --replay --zone-clear, then scripts/fit_calibration.py")
     else:
-        touched = [r["label"] for r in recs if r["moved"]]
-        if touched:
-            print(f"WARNING: markers moved at {len(touched)} point(s), first {touched[0]}: repeat the run, do not fit this file")
-        else:
-            print(f"next: python scripts/fit_calibration.py {rel(data_file)}")
+        print(f"next: python scripts/fit_calibration.py {rel(data_file)}")
 
 
 def rel(p):

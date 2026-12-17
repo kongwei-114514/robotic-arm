@@ -48,8 +48,7 @@
 ### 2.2 步骤
 
 ```powershell
-# 当前工作台（布局和 2026-12-12 一致）：从中转点出发，重跑记录过的 48 点
-D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py hub
+# 当前工作台（布局和 2026-12-12 一致）：机械臂自己先去中转点，再重跑记录过的 48 点
 D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --check                # 只测 2 个高位点，看现有标定还准不准（方块不用挪）
 D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --replay --zone-clear  # 完整 48 点，约 5 分钟（清空 Camera Zone，挪开线缆）
 D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py                      # 拟合，沿用已有的工具尺寸
@@ -75,8 +74,8 @@ D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py --led-to-tip 
 
 **原则：平均误差小于 1 mm，就不用重新标定。** 抓取时吸嘴偏离方块中心约 9.5 mm 以内都算正常（见 `team/picker.py` 的 `AIM_TOLERANCE`），1 mm 以内的标定误差不影响使用。例：2026-12-17 旧标定平均差 0.88 mm（最大 1.28 mm），这种情况继续用就行。
 
-- 平时不用每次上机都检查或重标。
-- 定位码的像素位置和标定时相比移动超过 4px（`arm_cli.py snap` 会自动报告），只说明摄像头或木板可能被碰过，**不等于要重新标定**。想确认就跑 `led_calibrate.py --check`：平均误差小于 1 mm 继续用，达到或超过 1 mm 才重跑网格。
+- 标定已经定下来，平时不检查、不重标。摄像头或木板真被挪动时，现场的人肉眼就能看出来，由人决定要不要手动重标。
+- 程序不再自动比较定位码的位置：木板转个方向，定位码就会移动几百像素，而标定其实没变（2026-12-17 就是这样误报的）。想量化时手动跑 `led_calibrate.py --check`：平均误差小于 1 mm 继续用，达到或超过 1 mm 才重跑网格。
 - 不按定位码自动修正标定：定位码贴在木板上，分不清动的是摄像头还是木板。
 - 换了吸头：只要重新量 D、重新示教高度，网格不用重跑。
 

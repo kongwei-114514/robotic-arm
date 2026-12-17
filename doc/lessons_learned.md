@@ -40,7 +40,7 @@
 
 | # | 问题 | 原因 | 处理 |
 |---|---|---|---|
-| 3 | **OpenCV 的摄像头编号在运行中途会变**：同一个编号有时拍到 OBS 虚拟摄像头，有时是全黑画面 | Windows 下 DirectShow 的设备编号不稳定 | `team/camera.py` 里的 `grab_board`：每一帧都检查能不能找到定位码，找不到就和参考图对比左上角 Loading Area 那块区域，对不上就重试或换编号 |
+| 3 | **OpenCV 的摄像头编号在运行中途会变**：同一个编号有时拍到 OBS 虚拟摄像头，有时是全黑画面 | Windows 下 DirectShow 的设备编号不稳定 | 在 `config/local.toml` 里按 USB 标识选摄像头；`team/camera.py` 的 `Camera` 打开后如果是黑屏就自动重开，最多 10 次 |
 | 4 | **`cv2.imwrite` 写图片悄悄失败**，不报错 | 仓库路径里有中文（`媒体与认知`），OpenCV 处理不了非 ASCII 路径 | 改用 `cv2.imencode` 再写字节（`team/camera.py` 里的 `write_jpg`）；读图用 `imread_unicode` |
 | 5 | **z 方向下沉**：实测 z 比指令低 5–10mm，末端越低、伸得越远越明显 | 舵机死区 + 重力负载 | 记录下来，后面要建补偿模型（见 teaching_calibration.md 第 6 节） |
 | 6 | **相对移动的误差会累积**：`jog` 往 +y 移 30mm，结果 y 只走了 22mm，z 又掉了 9mm | 每次都在"实测位置"上叠加偏移，下沉误差一步步累加 | 删掉了 `jog`；所有移动都写成绝对指令，并基于上一次的**指令**计算 |

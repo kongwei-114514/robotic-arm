@@ -30,6 +30,10 @@ HUB_ANGLES = (24.16, 10.72, -71.71, -31.28, 0.26, -19.07)
 LED_ON, LED_OFF = (0, 255, 0), (0, 0, 0)
 
 
+class Blocked(RuntimeError):
+    """The arm does not follow the command: it hit something or a servo gave way. Trying again would hit it again."""
+
+
 def fmt(v):
     return "(" + ", ".join(f"{x:.1f}" for x in v) + ")"
 
@@ -140,7 +144,7 @@ def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=15.0, tol=5.0, ti
                 time.sleep(0.15)
                 a = read(mc.get_angles)
                 if a is None or any(not l <= v <= h for l, v, h in zip(lo, a, hi)) or fk(a)[2] < min_z:
-                    raise RuntimeError(f"unexpected motion, angles {a}")
+                    raise Blocked(f"unexpected motion, angles {a}")
                 still = still + 1 if max(abs(x - y) for x, y in zip(a, prev)) < 0.15 else 0
                 prev = a
                 if time.time() - t0 > settle and still >= 4:
@@ -148,7 +152,7 @@ def move_joints_safe(mc, target, speed=15, min_z=175.0, margin=15.0, tol=5.0, ti
             if max(abs(x - y) for x, y in zip(prev, target)) <= tol:
                 break
         else:
-            raise RuntimeError(f"target {target} not reached, angles {prev}")
+            raise Blocked(f"target {target} not reached, angles {prev}")
     except BaseException:
         mc.stop()
         raise

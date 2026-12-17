@@ -1,9 +1,8 @@
 """Overhead camera helpers.
 
 Behaviour learned on this PC (see doc/lessons_learned.md):
-- OpenCV/DirectShow camera indices are NOT stable: the same index sometimes
-  returned the OBS virtual camera or a black frame. Always verify the frame
-  shows the board (is_board / grab_board / Camera).
+- OpenCV/DirectShow camera indices are NOT stable: select the camera by its USB
+  id in config/local.toml. The first pictures can be black; Camera opens it again.
 - cv2.imwrite / cv2.imread silently fail on paths with non-ASCII characters
   (this repo lives under D:\\course\\媒体与认知\\...). Use write_jpg / imread_unicode.
 - Opening the camera and letting auto-exposure settle takes 1-3 s. For many
@@ -14,10 +13,7 @@ import datetime
 from . import ROOT
 from .config import camera_index
 
-REF_FILE = ROOT / "data" / "captures" / "board_ref.jpg"  # machine-local reference frame (git-ignored)
-REF_ROI = (80, 560, 150, 620)  # y0, y1, x0, x1: "Loading Area" corner, far from the arm's path
 ARUCO_DICT = "DICT_6X6_50"
-KNOWN_MARKERS = (2, 1)  # top-left, bottom-right of the Camera Zone
 
 
 def _open_capture(index):
@@ -40,20 +36,6 @@ def _read(cap, n):
         ok, f = cap.read()
         if ok:
             frame = f
-    return frame
-
-
-def grab(index=None, warmup=30):
-    """One 1920x1080 MJPEG frame from camera `index` (after `warmup` frames for auto-exposure)."""
-    if index is None:
-        index = camera_index(2)
-    cap = _open_capture(index)
-    if cap is None:
-        raise SystemExit(f"cannot open camera {index}")
-    frame = _read(cap, warmup)
-    cap.release()
-    if frame is None:
-        raise SystemExit(f"camera {index} gave no frame")
     return frame
 
 
@@ -100,81 +82,34 @@ def save(frame, name):
     return write_jpg(run_dir() / f"{name}.jpg", frame)
 
 
-def board_similarity(frame):
-    """Correlation of the Loading-Area corner with the reference frame (None if no reference)."""
-    import cv2
-    import numpy as np
-
-    if not REF_FILE.exists():
-        return None
-    ref = imread_unicode(REF_FILE)
-    y0, y1, x0, x1 = REF_ROI
-
-    def patch(img):
-        g = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        g = cv2.resize(g, (64, 64)).astype(np.float32)
-        return (g - g.mean()) / (g.std() + 1e-6)
-
-    return float((patch(frame) * patch(ref)).mean())
-
-
-def is_board(frame):
-    """(ok, markers, similarity): ok if a known marker is visible, or (when the arm
-    hides both) the Loading-Area corner matches the reference frame."""
-    m = markers(frame)
-    sim = board_similarity(frame)
-    return any(k in m for k in KNOWN_MARKERS) or (sim is not None and sim > 0.8), m, sim
-
-
-def _camera_order(index, tries):
-    """Only scan other lenses when no device has been selected."""
-    selected = camera_index() if index is None else index
-    if selected is not None:
-        return [selected] * tries
-    return [2] * tries + [0, 1, 3, 4]
-
-
-def grab_board(index=None, warmup=30, tries=3, log=print):
-    """Grab one frame that really shows the board. Returns (frame, camera_index, markers)."""
-    for i in _camera_order(index, tries):
-        try:
-            f = grab(i, warmup)
-        except SystemExit:
-            continue
-        ok, m, sim = is_board(f)
-        if ok:
-            return f, i, m
-        log(f"  camera {i}: not the board view (markers {sorted(m)}, similarity={sim}), trying again")
-    raise SystemExit("no camera shows the board")
-
-
 class Camera:
     """The overhead camera kept open, so a fresh frame takes ~0.3 s instead of 1-3 s.
 
         with Camera() as cam:
             frame = cam.frame()
 
-    The device is checked (is_board) when it is opened. Frames are only kept in
-    memory; nothing is saved unless the caller saves it.
+    Right after opening, the device sometimes gives black pictures; then it is
+    opened again. Nothing is saved unless the caller saves it.
     """
 
-    def __init__(self, index=None, warmup=30, log=print):
-        self.index, self.warmup, self.log, self.cap = index, warmup, log, None
+    def __init__(self, index=None, warmup=30):
+        self.index, self.warmup, self.cap = index, warmup, None
 
     def open(self):
-        for i in _camera_order(self.index, 2):
-            cap = _open_capture(i)
-            if cap is None:
-                continue
-            f = _read(cap, self.warmup)
-            if f is not None:
-                ok, m, sim = is_board(f)
-                if ok:
-                    self.cap, self.index = cap, i
-                    return self
-                self.log(f"  camera {i}: not the board view (markers {sorted(m)}, similarity={sim})")
-            cap.release()
-        raise SystemExit("no camera shows the board")
+        if self.index is None:
+            self.index = camera_index()
+        if self.index is None:  # a guess could open the laptop's own camera
+            raise SystemExit("no overhead camera chosen: set [camera] in config/local.toml")
+        for _ in range(10):
+            cap = _open_capture(self.index)
+            f = _read(cap, self.warmup) if cap else None
+            if f is not None and f.mean() > 20:  # bench photos: 74-104, black: 0
+                self.cap = cap
+                return self
+            if cap:
+                cap.release()
+            print(f"  camera {self.index}: no picture yet, opening it again", flush=True)
+        raise SystemExit(f"camera {self.index} gives no picture: check its USB cable, close other camera programs")
 
     def frame(self, flush=6):
         """A fresh frame: read `flush` frames so none comes from the driver's buffer."""

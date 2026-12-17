@@ -52,8 +52,8 @@ def _iou(outline, mask):
     return inter / max(1, int(img.sum()) + int(mask.sum()) - inter)
 
 
-def fit_cube(model, mask, top_z, side=None):
-    """Best (x, y, deg, side, iou) for the single region in `mask`. Free edge length unless `side` is given."""
+def fit_cube(model, mask, top_z):
+    """Best (x, y, deg, side, iou) for the single region in `mask`."""
     import cv2
 
     m = cv2.moments(mask, binaryImage=True)
@@ -62,15 +62,13 @@ def fit_cube(model, mask, top_z, side=None):
     def score(p):
         return _iou(cube_outline(model, *p, top_z), mask)
 
-    best = max(([x, y, a, side or SIDE] for a in range(0, 90, 6)), key=score)
+    best = max(([x, y, a, SIDE] for a in range(0, 90, 6)), key=score)
     value = score(best)
-    step = np.array([4.0, 4.0, 4.0, 0.0 if side else 2.0])
+    step = np.array([4.0, 4.0, 4.0, 2.0])
     while step[0] > 0.05:  # pattern search: the overlap has no useful gradient
         moved = False
         for i in range(4):
             for s in (step[i], -step[i]):
-                if not s:
-                    continue
                 p = list(best)
                 p[i] += s
                 v = score(p)
@@ -144,7 +142,7 @@ def top_face(model, x, y, deg, side, top_z):
     return model.project(np.c_[square, np.full(4, top_z)]).astype(np.float32)
 
 
-def find_blocks(frame, empty, model, info, min_iou=0.85):
+def find_blocks(frame, empty, model, info):
     """Blocks on the board: list of {"xy", "uv", "deg", "side", "iou"} (top-face center), best fit first.
 
     A region that one cube does not explain is fitted with several touching cubes.
@@ -160,27 +158,16 @@ def find_blocks(frame, empty, model, info, min_iou=0.85):
             continue
         region = (labels == i).astype(np.uint8)
         x, y, deg, side, iou = fit_cube(model, region, top_z)
-        found = [(x, y, deg, side, iou)] if iou >= min_iou and abs(side - SIDE) < 5 else []
+        found = [(x, y, deg, side, iou)] if iou >= 0.70 and abs(side - SIDE) < 5 else []
         if not found:
             face = cv2.contourArea(top_face(model, x, y, 0, 39.0, top_z))
             guesses = {k for k in (round(area / face), round(area / face / 1.15)) if 2 <= k <= 8}
             fits = [(*fit_group(model, region, top_z, k), k) for k in guesses]
             cubes, value, _ = max(fits, key=lambda f: f[1], default=([], 0, 0))
-            if value >= min_iou:
+            if value >= 0.80:
                 found = [(*c, 39.0, value) for c in cubes]
         for x, y, deg, side, iou in found:
             uv = model.project([[x, y, top_z]])[0]
             out.append({"xy": [round(float(x), 2), round(float(y), 2)], "uv": uv.round(1).tolist(),
                         "deg": round(float(deg % 90), 1), "side": round(float(side), 1), "iou": round(float(iou), 3)})
     return sorted(out, key=lambda b: -b["iou"])
-
-
-def draw_blocks(frame, blocks, model, info):
-    import cv2
-
-    out = frame.copy()
-    top_z = calibration.surface_z(CONTACT_Z, info["led_to_tip_mm"])
-    for b in blocks:
-        cv2.polylines(out, [np.rint(cube_outline(model, *b["xy"], b["deg"], b["side"], top_z)).astype(int)], True, (0, 0, 255), 2)
-        cv2.drawMarker(out, tuple(int(round(v)) for v in b["uv"]), (0, 255, 0), cv2.MARKER_CROSS, 40, 2)
-    return out

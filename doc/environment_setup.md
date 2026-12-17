@@ -233,7 +233,7 @@ mc.stop()                              # 急停
 | **2** | H264 USB Camera，**VID_32E4** | 1 | 俯视工作台，Camera Zone 基本在画面中央（见下图） |
 | 3 | OBS Virtual Camera | — | 占位图，与项目无关 |
 
-- **编号会变，所以按 USB 标识选镜头**：2026-12-13 重新插拔后，居中的俯视镜头从 2 号变成了 0 号，1 号变成了笔记本自带摄像头。在 `config/local.toml` 里写 `usb_vid = 0x32E4`、`usb_pid = 0x9422`（需要 `cv2-enumerate-cameras`），不要写 `index`。插拔设备或重启后，OpenCV 的编号顺序不保证不变。程序里不要写死编号，最好启动时检查画面里能不能找到 ArUco 定位码来自动识别。`scripts/check_env.py` 就是这样做的，而且只保存能看到定位码的画面。**实测中途也会变**：同一个编号有时会拿到 OBS 虚拟摄像头或黑屏，所以 `team/camera.py` 的 `grab_board` 会校验**每一帧**（见 [lessons_learned.md](lessons_learned.md)）。
+- **编号会变，所以按 USB 标识选镜头**：2026-12-13 重新插拔后，居中的俯视镜头从 2 号变成了 0 号，1 号变成了笔记本自带摄像头。在 `config/local.toml` 里写 `usb_vid = 0x32E4`、`usb_pid = 0x9422`（需要 `cv2-enumerate-cameras`），不要写 `index`。插拔设备或重启后，OpenCV 的编号顺序不保证不变。程序里不要写死编号，最好启动时检查画面里能不能找到 ArUco 定位码来自动识别。`scripts/check_env.py` 就是这样做的，而且只保存能看到定位码的画面。刚打开时偶尔是黑屏，`team/camera.py` 的 `Camera` 会自动重开（见 [lessons_learned.md](lessons_learned.md)）。
 - **中文路径**：仓库在 `D:\course\媒体与认知\...` 下，`cv2.imwrite`、`cv2.imread` 遇到非 ASCII 路径会**悄悄失败**，必须用 `team/camera.py` 里的 `write_jpg` 和 `imread_unicode`。
 - **ArUco 定位码**：码表是 **DICT_6X6_50**（6X6_1000 也能识别出来）。左上角的定位码 **ID = 2**，在编号 2 的画面里中心约在像素 (802, 471)；右下角的定位码 **ID = 1**，中心约在 (1207, 916)（2026-12-02 晚理线后测得）。
 
@@ -277,7 +277,7 @@ End coords [x,y,z,rx,ry,rz]    [42.7, -75.0, 259.6, 121.08, -0.76, 94.42]
 
 ### 8.2 `scripts/test_micro_motion.py`（会让机械臂动）
 
-每个关节单独动 `--delta` 度（默认 5，上限 10），速度 `--speed`（默认 20，上限 40）。到位后退回，最后整体回到起始姿态。靠近限位的关节会自动反方向动；按 Ctrl+C 会调用 `stop()` 急停，然后回到起始姿态。
+每个关节单独动 `--delta` 度（默认 5，上限 10），速度 `--speed`（默认 20，上限 40）。到位后退回，最后整体回到起始姿态。靠近限位的关节会自动反方向动；按 Ctrl+C 会调用 `stop()` 急停，机械臂停在原地，不再自己动。
 
 | 关节 | 起始 | 目标 | 实际到达 | 结果 |
 |---|---|---|---|---|

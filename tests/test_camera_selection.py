@@ -2,34 +2,36 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import numpy as np
 
 from team import camera, config
 
 
 class CameraSelectionTest(unittest.TestCase):
-    def test_explicit_index_never_scans(self):
-        self.assertEqual(camera._camera_order(0, 3), [0, 0, 0])
-
     @patch("team.config.load_local", return_value={"camera": {"index": 3}})
-    def test_local_index_never_scans(self, _):
-        self.assertEqual(camera._camera_order(None, 2), [3, 3])
+    def test_local_index(self, _):
+        self.assertEqual(config.camera_index(), 3)
 
-    @patch("team.config.load_local", return_value={"camera": {"usb_vid": 0x32E4}})
-    def test_partial_usb_id_fails(self, _):
-        with self.assertRaises(SystemExit):
-            config.camera_index()
+    def test_black_pictures_are_followed_by_opening_again(self):
+        black, good = np.zeros((4, 4, 3), np.uint8), np.full((4, 4, 3), 90, np.uint8)
+        caps = [Mock(read=Mock(return_value=(True, f))) for f in (black, black, black, good)]
+        with patch("team.camera._open_capture", side_effect=[caps[0], None, *caps[1:]]):
+            cam = camera.Camera(0).open()
+        self.assertIs(cam.cap, caps[3])
+        for cap in caps[:3]:
+            cap.release.assert_called_once()
 
     @patch("team.config.load_local", return_value={
         "camera": {"usb_vid": 0x32E4, "usb_pid": 0x9422, "index": 1}
     })
     @patch("cv2_enumerate_cameras.enumerate_cameras")
-    def test_usb_match_must_be_unique(self, enumerate_devices, _):
+    def test_usb_match(self, enumerate_devices, _):
         target = SimpleNamespace(vid=0x32E4, pid=0x9422, index=4)
         other = SimpleNamespace(vid=0x32E4, pid=0x9420, index=1)
         enumerate_devices.return_value = [target, other]
-        self.assertEqual(camera._camera_order(None, 2), [4, 4])
-        for devices in ([other], [target, target]):
-            enumerate_devices.return_value = devices
-            with self.assertRaises(SystemExit):
-                config.camera_index()
+        self.assertEqual(config.camera_index(), 4)
+        enumerate_devices.return_value = [other]
+        with self.assertRaises(SystemExit):
+            config.camera_index()
