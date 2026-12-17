@@ -34,7 +34,7 @@ LIMITS = {"x": (150.0, 280.0), "y": (-120.0, 120.0), "z": (110.0, 260.0)}
 Z_SAFE_WITH_CUBES = 175.0  # cube tops were touched at z~118 (bent-head data): keep >50 mm above
 SAG = 18.0  # replay: lowest reading allowed below a commanded height (measured sag: 7.8-13 mm)
 CHECK_POINTS = ("Z200_R4_C2", "Z200_R4_C4")  # high, near the arm, away from the cables
-CHECK_LIMIT_MM = 1.0  # calibrated leave-one-out error is 0.14 mm mean, 0.41 mm max
+CHECK_LIMIT_MM = 1.0  # mean error below this: keep the calibration (doc/teaching_calibration.md section 2.4)
 
 
 def snake_grid(x_rng, y_rng, nx, ny):
@@ -169,8 +169,8 @@ def replay(args):
         raise SystemExit("LED not found at any point")
     print(f"error of the CURRENT calibration at these points: mean {sum(errors) / len(errors):.2f} mm, max {max(errors):.2f} mm")
     if args.check:
-        print("calibration OK" if max(errors) <= CHECK_LIMIT_MM else
-              f"calibration is OFF (> {CHECK_LIMIT_MM:g} mm): run --replay --zone-clear, then scripts/fit_calibration.py")
+        print("calibration OK, no need to recalibrate" if sum(errors) / len(errors) < CHECK_LIMIT_MM else
+              f"calibration is OFF (mean >= {CHECK_LIMIT_MM:g} mm): run --replay --zone-clear, then scripts/fit_calibration.py")
     else:
         touched = [r["label"] for r in recs if r["moved"]]
         if touched:

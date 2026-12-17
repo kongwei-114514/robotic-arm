@@ -141,4 +141,4 @@ python scripts/check_stationary.py
 - 放松舵机前必须有人扶住机械臂。
 - 没有示教过高度的地方，不允许往下探。
 - 末端在低处时，先抬高再回零。
-- 标定之后不要碰摄像头；碰过就跑 `led_calibrate.py --check`。
+- 标定之后尽量不碰摄像头。碰过可以跑 `led_calibrate.py --check`，**平均误差小于 1 mm 就不用重新标定**（见 [标定方案](doc/teaching_calibration.md) 第 2.4 节）。

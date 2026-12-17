@@ -83,6 +83,18 @@ class SafeMoveTest(unittest.TestCase):
             robot.move_joints_safe(mc, [a + 5 for a in robot.HUB_ANGLES])
         mc.stop.assert_called_once()
 
+    def test_sagged_joint_is_sent_there_again(self):
+        target = [a + 5 for a in robot.HUB_ANGLES]
+        sagged = [*target[:3], target[3] - 10, *target[4:]]
+        mc = self.arm(robot.HUB_ANGLES, *[sagged] * 12, target)
+        self.assertEqual(robot.move_joints_safe(mc, target)[0], target)
+        self.assertIn(mc.send_angles.call_count, (2, 3))
+        mc.stop.assert_not_called()
+
+    def test_sunk_arm_may_go_up(self):
+        low = next(p for p in recorded_points(GRID) if p["cmd"][2] == 142)["command_angles"]
+        self.assertEqual(robot.move_joints_safe(self.arm(low, robot.HUB_ANGLES), robot.HUB_ANGLES)[0], list(robot.HUB_ANGLES))
+
     def test_stuck_arm_is_reported(self):
         mc = self.arm(robot.HUB_ANGLES)
         with self.assertRaisesRegex(RuntimeError, "not reached"):
