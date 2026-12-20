@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from . import bins, blocks, calibration, camera, kinematics, robot
+from . import bins, blocks, calibration, camera, kinematics, robot, say
 
 CUP_RADIUS = 10.0  # mm, estimated, not measured
 AIM_TOLERANCE = bins.BLOCK / 2 - CUP_RADIUS  # ~10 mm: the cup is still completely on the top face
@@ -31,6 +31,11 @@ LOWEST_Z = 104.0  # lowest reading allowed; the cup is then still 20 mm above th
 TYPICAL_OFFSET = (2.7, -3.4)  # command correction every hover of 2026-12-13 started with
 PICK_JOINT_MAX = np.array([100.0, 100.0, 144.0, 130.0, 20.0, 170.0])
 CARRY_LOW, DROP_LOW = bins.RIM_H + 28, bins.RIM_H + 5  # lowest block corner: commanded while carrying, real when letting go
+DROP_TURN = {"D": -14.0}  # deg, the drop point turned about the arm base; minus = J1 further round (clockwise from above).
+# Bin D stands half out of the picture, so its center is found ~30 mm towards the board (--look 2026-12-19/20:
+# x 41..49, y -174..-187, its square is at 24, -198). On 2026-12-20 a block let go there stuck on the rim corner
+# nearest the board; with 8 deg (~26 mm at that radius) blocks fell in, and the user asked for ~2 cm more away
+# from the board: 14 deg (~45 mm). Estimates, checked on the arm.
 
 
 LEANS = (0.0, -4.0, -8.0, -12.0, -16.0, -20.0)  # deg; minus = the cup leans towards the base
@@ -108,16 +113,14 @@ class Picker:
         robot.move_joints_safe(self.mc, robot.HUB_ANGLES, speed)
 
     def recover(self):
-        """After a failed pick: pump off (the block still stands on the board), straight up, hub."""
+        """After a failed step: pump off (a held block just drops, no harm), straight up, hub."""
+        say("关泵，抬起，回到起始位置……")
         self.release()
         a, c, tip = self.pose()
         if c[2] < 185:
             q = kinematics.ik_tip(*tip, TRAVEL_Z - self.tool, self.tilt)
             robot.move_joints_safe(self.mc, q, 12, min_z=c[2] - 4)
         self.hub(20)
-
-    def correct(self, error):
-        self.offset = np.clip(self.offset + error, -15, 15)
 
     def suck(self):
         self.mc.set_basic_output(robot.VALVE_PIN, 1)
@@ -132,22 +135,17 @@ class Picker:
     # ------------------------------------------------------------ pick
 
     def hover(self, xy):
-        """To HOVER_READ above `xy`, at most two corrections there. Returns the remaining aim error (mm).
+        """Above `xy`, then straight down to HOVER_READ. Returns the aim error read there (mm).
 
+        No sideways corrections (2026-12-20): they never brought the cup much closer (still 6-7 mm off at
+        contact), they tilted the soft cup, and a block then fell off on the way to the bin.
         Keeps the command height `z` and the sag `free` (reading - command in free air) for `descend`.
         """
-        c, tip = self.go(xy, TRAVEL_Z, 25, 170)
-        self.correct(np.asarray(xy) - tip)
+        c, _ = self.go(xy, TRAVEL_Z, 25, 170)
         self.z = round(HOVER_READ + min(TRAVEL_Z - c[2], 13.0), 1)  # the sag up there is about the sag down here
-        sags = []
-        for i in range(3):
-            c, tip = self.go(xy, self.z, 15, LOWEST_Z)
-            sags.append(c[2] - self.z)
-            self.free = float(np.mean(sags))  # it jumps by up to 2 mm
-            error = np.asarray(xy) - tip
-            if np.linalg.norm(error) < 2.0 or i == 2:
-                return float(np.linalg.norm(error))
-            self.correct(error)
+        c, tip = self.go(xy, self.z, 15, LOWEST_Z)
+        self.free = float(c[2] - self.z)
+        return float(np.linalg.norm(np.asarray(xy) - tip))
 
     def descend(self, xy, push_to):
         """From the hover straight down in small quick steps to where the arm would be at `push_to` in free air.
@@ -194,11 +192,13 @@ class Picker:
         xy = np.array(block["xy"])
         self.offset = np.array(TYPICAL_OFFSET)
         self.choose_tilt(xy)
+        say(f"移到方块正上方 {np.round(xy).astype(int).tolist()} mm……")
         aim = self.hover(xy)
         if aim > AIM_TOLERANCE:
             print(f"  aim off by {aim:.0f} mm: the cup would miss the top face", flush=True)
             self.log("missed", aim=aim)
             return False
+        say("开泵，直着往下压……")
         self.suck()
         c, touched = self.descend(xy, PUSH_TO)
         self.contact_angles, _, tip = self.pose()
@@ -211,6 +211,7 @@ class Picker:
         print(f"  contact at {c[2]:.1f} mm, cup {np.linalg.norm(tip - xy):.1f} mm from the block center", flush=True)
         self.maybe_held = True
         self.held = bins.Held(self.contact_angles, xy, block["deg"], self.tool)
+        say("抬起……")
         self.up(xy)
         return True
 
@@ -218,6 +219,10 @@ class Picker:
 
     def drop(self, bin_, block):
         """Carry the held block over the bin and let go. Returns {"picked", "dropped", "bin_error_mm"}."""
+        turn = np.radians(DROP_TURN.get(bin_.get("slot"), 0.0))
+        if turn:
+            rot = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+            bin_ = {**bin_, "center": (rot @ np.array(bin_["center"])).round(1).tolist()}
         held, center = self.held, np.array(bin_["center"])
         lifted = robot.read(self.mc.get_angles)
         x, y = np.array(block["xy"]) * 150 / np.linalg.norm(block["xy"])
@@ -228,6 +233,7 @@ class Picker:
             self.place(block["xy"])
             raise Unreachable(str(exc)) from None
         self.log("plan", bin=bin_, tilt=tilt, back=np.round(back, 1).tolist(), via=len(via))
+        say(f"搬到 {bin_.get('color', '')} 桶（{bin_.get('slot', '')}）上方……")
         self.joints(retract, 22, 170)
         for q in via:
             self.joints(q, 25, 195)
@@ -247,10 +253,12 @@ class Picker:
         print(f"  over the bin: block {error:.1f} mm from the middle of the opening", flush=True)
         if error > BIN_TOLERANCE:
             self.log("bin_missed", error=error)
+            say("离桶口中心太远，不松手，放回台面……")
             for q in (*via[::-1], retract):
                 self.joints(q, 20, 195)
             self.place(block["xy"])
             return {"picked": True, "dropped": False, "bin_error_mm": round(error, 1)}
+        say("松开，回到起始位置……")
         self.release()
         self.log("dropped", error=error)
         for q in (over, *via[::-1]):
@@ -260,6 +268,7 @@ class Picker:
 
     def place(self, xy):
         """Put the held block down with its center at `xy` on the board."""
+        say(f"放回台面 {np.round(xy).astype(int).tolist()} mm……")
         self.hover(xy)
         c, _ = self.descend(xy, PLACE_TO)
         self.release()

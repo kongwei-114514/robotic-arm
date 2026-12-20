@@ -45,6 +45,7 @@ class Bench:
 
     def recover(self):
         self.recovered += 1
+        self.maybe_held = False
 
 
 class Picture:
@@ -105,11 +106,12 @@ class FlowTest(unittest.TestCase):
             self.carry_out("put all blocks into the red bin", bench)
         self.assertEqual(bench.tried, ["cat"])
 
-    def test_motion_error_with_a_held_block_still_stops(self):
-        bench = Bench({"cat": (150, -100)}, {"cat": 1}, RuntimeError("unexpected motion"))
+    def test_motion_error_with_a_held_block_lets_go_and_tries_again(self):
+        bench = Bench({"cat": (150, -100)}, {"cat": 1}, RuntimeError("not moving: the path would dip to z=113"))
         bench.maybe_held = True
-        with self.assertRaises(RuntimeError):
-            self.carry_out("put the cat into the red bin", bench)
+        results, gone = self.carry_out("put the cat into the red bin", bench)
+        self.assertEqual((results[0]["ok"], results[0]["attempts"], bench.recovered), (True, 2, 1))
+        self.assertEqual(gone, {"cat"})
 
     def test_retry_does_not_need_the_same_name(self):
         bench = Bench({"cat": (150, -100), "dog": (189, -100)}, {"cat": 1})
@@ -138,6 +140,20 @@ class FlowTest(unittest.TestCase):
         results, gone = self.carry_out("put all blocks into the red bin", bench)
         self.assertEqual([r["ok"] for r in results], [True, False, True])
         self.assertEqual(gone, {"cat", "clock"})
+
+    def test_refused_carry_lets_go_and_fails_only_that_block(self):
+        bench = Bench(self.THREE)
+        drop = bench.drop
+
+        def refused_for_the_dog(bin_, block):
+            if bench.name_at(block["xy"]) != "dog":
+                return drop(bin_, block)
+            raise RuntimeError("not moving: the path would dip to z=150 (< 195)")
+
+        bench.drop = refused_for_the_dog
+        results, gone = self.carry_out("put all blocks into the red bin", bench)
+        self.assertEqual([r["ok"] for r in results], [True, False, True])
+        self.assertEqual((gone, bench.recovered, bench.maybe_held), ({"cat", "clock"}, 1, False))
 
     def test_all_is_no_success_if_a_block_is_not_found_again(self):
         bench = Bench(self.THREE)

@@ -9,6 +9,7 @@
 | 机械臂控制、吸泵、相机标定工具 | ✅ 可用 |
 | 端到端：一句话 → 认方块 → 抓取 → 投桶（`main.py`） | 🟡 已跑通：2026-12-13 两轮共 8 条指令、8 次投放全部投对，四个桶都投过，平均约 42 秒一块；摆法还少，成功率要继续积累 |
 | 按方块本体颜色选（“红色方块”） | ⬜ 已有代码，但方块侧面露得少时认不准 |
+| 大模型看图、本地执行的流程 | 🟡 `main.py --vlm` 已上实机：2026-12-20 明确的指令 5 块全部投对；相似物体（柴犬、胶片相机）还会认错；用千问 `qwen3.7-plus`，规范见 skill `vlm-sort`，方案见 [doc/model_flow_plan.md](doc/model_flow_plan.md) |
 | 放到台面中间 | ⬜ 已有代码并通过模拟，没上实机 |
 | Stage 1 离线评测（框的准确率） | ⬜ 未开始，等助教的样例 |
 
@@ -103,6 +104,7 @@ python scripts/check_stationary.py
 │   ├── picker.py              # 抓取、投桶、放到台面；容忍值集中在文件开头
 │   └── board_motion.py, rose.py  # 12 月 12 日实验专用：限定范围的运动、玫瑰检测
 ├── .claude/skills/local-sort/ # 本地分拣流程的规范：离线验证、上机、记录成绩（Claude Code 会自动读）
+├── .claude/skills/vlm-sort/   # 大模型看图的分拣流程：开局建档案、每条指令选编号、本地对号执行
 ├── scripts/
 │   ├── arm_cli.py             # 单步控制：看 / 动 / 吸泵 / LED / 示教 / 按像素悬停
 │   ├── check_env.py, check_stationary.py, test_*.py, reset_arm.py   # 硬件检查和回零
@@ -125,6 +127,7 @@ python scripts/check_stationary.py
 | [project_requirements.md](doc/project_requirements.md) | 课程要求和评分标准 |
 | [project_plan.md](doc/project_plan.md) | 系统框架、里程碑、分工 |
 | [bench_progress_20261213.md](doc/bench_progress_20261213.md) | 最新实验进度、遗留问题、下次上机顺序 |
+| [model_flow_plan.md](doc/model_flow_plan.md) | 大模型参与的流程：方案、待办、模型服务对比 |
 | [environment_setup.md](doc/environment_setup.md) | 硬件、串口、固件、Python 环境、摄像头 |
 | [teaching_calibration.md](doc/teaching_calibration.md) | 标定和示教的步骤 |
 | [calibration_20261212.md](doc/calibration_20261212.md) | 48 点标定和吸取高度的实测数据 |
@@ -141,4 +144,4 @@ python scripts/check_stationary.py
 - 放松舵机前必须有人扶住机械臂。
 - 没有示教过高度的地方，不允许往下探。
 - 末端在低处时，先抬高再回零。
-- 标定已经定下来，不反复调，程序也不再自动检查。平均误差 1 mm 以内就继续用；摄像头真被挪动时肉眼看得出来，由人决定手动重标（见 [标定方案](doc/teaching_calibration.md) 第 2.4 节）。
+- 标定已经定下来，不检查也不重标：12-19 实测不重新标定也能准确抓取。摄像头真被挪动时肉眼看得出来，由人决定手动重标（见 [标定方案](doc/teaching_calibration.md) 第 2.4 节）。

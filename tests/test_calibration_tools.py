@@ -1,11 +1,11 @@
-"""Offline checks for the calibration check / replay and the guarded joint move."""
+"""Offline checks for the calibration replay and the guarded joint move."""
 
 import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from scripts.led_calibrate import CHECK_POINTS, SAG, measure, recorded_points
+from scripts.led_calibrate import SAG, measure, recorded_points
 from team import ROOT, calibration, kinematics, robot
 
 GRID = ROOT / "data/calib/led_20261212_205629.jsonl"
@@ -23,7 +23,6 @@ class ReplayTest(unittest.TestCase):
         steps = [np.abs(np.subtract(a["command_angles"], b["command_angles"])).max()
                  for a, b in zip(self.points, self.points[1:])]
         self.assertLess(max(steps), 20)
-        self.assertTrue(set(CHECK_POINTS) <= {p["label"] for p in self.points})
 
     def test_paths_stay_above_the_layer_and_off_the_camera(self):
         previous = list(robot.HUB_ANGLES)

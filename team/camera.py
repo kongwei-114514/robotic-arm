@@ -114,6 +114,10 @@ class Camera:
     def frame(self, flush=6):
         """A fresh frame: read `flush` frames so none comes from the driver's buffer."""
         f = _read(self.cap, flush + 1)
+        if f is None:  # the driver dropped it: open it again, as at the start (up to 10 tries)
+            print(f"  camera {self.index}: stopped giving frames, opening it again", flush=True)
+            self.close()
+            f = _read(self.open().cap, flush + 1)
         if f is None:
             raise RuntimeError(f"camera {self.index} stopped giving frames")
         return f
