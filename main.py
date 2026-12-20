@@ -6,9 +6,12 @@
   python main.py --look                               # only show what the camera sees, no motion
   python main.py --look "把闹钟放进绿桶"                 # also show which block and bin it would take, no motion
   python main.py --image photo.jpg --look "all animals"   # on a saved photo
+  python main.py --vlm "把危险的东西放进有害垃圾桶"        # the large model reads the blocks and the instruction
 
 Each time: photo -> find the blocks and bins -> match the instruction (CLIP) ->
 pick -> drop -> photo. A block that did not come along is tried a second time.
+With --vlm (skill vlm-sort) the large model labels every block once at the start
+and picks the blocks by number for each instruction; see team/vlm.py.
 Needs data/captures/empty_board.jpg (save one with --save-empty when the board
 is empty). Pictures, decisions and results go to runs/<date>/task_<time>/ and
 runs/trials.jsonl.
@@ -17,12 +20,14 @@ import argparse
 import datetime
 import json
 import sys
+import threading
 import time
+import types
 from pathlib import Path
 
 import numpy as np
 
-from team import ROOT, bins, blocks, calibration, camera, language, picker, robot
+from team import ROOT, bins, blocks, calibration, camera, language, picker, robot, say, vlm
 from team.recognize import Recognizer, choose, cube_color, face_image
 
 EMPTY = ROOT / "data" / "captures" / "empty_board.jpg"
@@ -46,8 +51,8 @@ class Scene:
         self.colors = [cube_color(frame, b, [o for o in self.blocks if o is not b], model, info, changed)
                        for b in self.blocks]
 
-    def describe(self):
-        for b, (name, p), (color, _) in zip(self.blocks, self.names, self.colors):
+    def describe(self, with_blocks=True):
+        for b, (name, p), (color, _) in zip(self.blocks if with_blocks else [], self.names, self.colors):
             lean = picker.lean_for(b["xy"], self.info["led_to_tip_mm"] - self.info["led_to_flange_mm"])
             how = "OUT OF REACH" if lean is None else "pick upright" if lean == 0 else f"pick leaning {-lean:.0f} deg"
             print(f"  block: {name} ({p:.0%}), cube {color or '?'}, at {b['xy']} mm, {how}")
@@ -84,14 +89,15 @@ class Scene:
         import cv2
 
         out = bins.draw(self.frame, self.bins, self.model)
-        for b, (name, p), (color, _) in zip(self.blocks, self.names, self.colors):
+        captions = getattr(self, "captions", None) or [f"{n} {c}" for (n, _), (c, _) in zip(self.names, self.colors)]
+        for b, caption in zip(self.blocks, captions):
             hit = any(b is c for c in chosen)
             face = np.rint(blocks.top_face(self.model, *b["xy"], b["deg"], b["side"], calibration.surface_z(
                 blocks.CONTACT_Z, self.info["led_to_tip_mm"]))).astype(np.int32)
             cv2.polylines(out, [face], True, (0, 0, 255) if hit else (255, 200, 0), 6 if hit else 2)
             at = (int(b["uv"][0]) - 70, int(b["uv"][1]))
             for thick, ink in ((5, (0, 0, 0)), (2, (255, 255, 255))):
-                cv2.putText(out, f"{name} {color}", at, 0, 0.7, ink, thick)
+                cv2.putText(out, caption, at, 0, 0.7, ink, thick)
         return out
 
 
@@ -124,15 +130,84 @@ def carry_out(text, scene, look, arm=None):
         try:
             result, scene, block = _move(arm, scene, look, task, block)
         except (Failed, picker.Unreachable) as exc:
-            if arm.maybe_held or count == 1:
+            if count == 1:
                 raise
             print(f"  {exc}", flush=True)
+            if arm.maybe_held:  # let go: a block that drops does no harm
+                arm.recover()
             result, scene = {"ok": False, "reason": str(exc)}, look("again")
         results.append({"block": name, "score": round(score, 2), **result})
         if len(results) >= count:
             return results
         if not result["ok"]:
             failed.append(block["xy"])  # leave it, go on with the others
+
+
+def carry_out_vlm(text, scene, look, inv, arm=None, record=None):
+    """One instruction, the large model choosing by number (skill vlm-sort). Returns a list of results (one per block).
+
+    `inv` (team.vlm.Inventory) must match `scene`; it is kept up to date with every new picture.
+    """
+    say("问千问：选哪几块、放进哪个桶……")
+    answer = inv.choose(text, scene)
+    print(f"  model ({answer['seconds']} s): {answer.get('understanding', '')}", flush=True)
+    if record is not None:
+        record.update(understanding=answer.get("understanding", ""), model_seconds=answer["seconds"])
+    jobs = [j for j in answer.get("tasks") or [] if j.get("block_ids")]
+    if not jobs:
+        raise Failed(answer.get("reason") or "没有符合的方块")
+    results = []
+    for job in jobs:
+        task = types.SimpleNamespace(destination=f"slot:{vlm.SLOTS.get(job.get('bin'), job.get('bin'))}")
+        for n in job["block_ids"]:
+            name, block = f"{n} {inv.name(n)}", inv.block(scene, n)
+            if block is None:
+                print(f"  -> {name}: not on the board in this picture", flush=True)
+                results.append({"block": name, "ok": False, "reason": "照片里对不上这一块"})
+                continue
+            scene.captions = inv.captions(scene)
+            camera.write_jpg(scene.run / f"decision_{len(results) + 1}.jpg", scene.picture([block]))
+            print(f"  -> {name} at {block['xy']} -> {job.get('bin')}", flush=True)
+            if arm is None:
+                try:
+                    scene.destination(task)
+                    results.append({"block": name, "box": _box(scene, block), "to": job.get("bin")})
+                except Failed as exc:
+                    results.append({"block": name, "ok": False, "reason": str(exc)})
+                continue
+            try:
+                result, scene, _ = _move(arm, scene, look, task, block)
+            except (Failed, picker.Unreachable) as exc:
+                print(f"  {exc}", flush=True)
+                if arm.maybe_held:  # let go: a block that drops does no harm
+                    arm.recover()
+                result, scene = {"ok": False, "reason": str(exc)}, look("again")
+            if result["ok"]:
+                inv.mark(n, f"in {job.get('bin')}")
+            inv.update(scene)
+            results.append({"block": name, **result})
+    return results
+
+
+class _Background(threading.Thread):
+    """Run fn(*args) now; .result() waits for it and raises what it raised."""
+
+    def __init__(self, fn, *args):
+        super().__init__(daemon=True)
+        self.fn, self.args, self.out, self.exc = fn, args, None, None
+        self.start()
+
+    def run(self):
+        try:
+            self.out = self.fn(*self.args)
+        except BaseException as exc:  # handed to the main thread
+            self.exc = exc
+
+    def result(self):
+        self.join()
+        if self.exc:
+            raise self.exc
+        return self.out
 
 
 def _apart(a, b):
@@ -157,16 +232,23 @@ def _move(arm, scene, look, task, block):
             if not touched:
                 arm.hub()
         except (picker.Unreachable, RuntimeError) as exc:
-            if arm.maybe_held or isinstance(exc, robot.Blocked):
+            if isinstance(exc, robot.Blocked):
                 raise
             print(f"  {exc}", flush=True)
             arm.recover()
             touched, result = False, {"picked": False, "reason": str(exc)}
-        if touched and isinstance(where, dict):
-            result = arm.drop(where, block)
-        elif touched:
-            arm.place(where)
-            result = {"picked": True, "dropped": True}
+        try:
+            if touched and isinstance(where, dict):
+                result = arm.drop(where, block)
+            elif touched:
+                arm.place(where)
+                result = {"picked": True, "dropped": True}
+        except RuntimeError as exc:  # e.g. a move refused before it started: let go, give up only this block
+            if isinstance(exc, robot.Blocked):
+                raise
+            print(f"  {exc}", flush=True)
+            arm.recover()
+            raise Failed(str(exc)) from None
         scene = look(f"after_{attempt}")
         ok = bool(result.get("dropped"))
         if ok and isinstance(where, dict):  # is the pick place empty, or did the cup go to the bin without the block?
@@ -195,9 +277,12 @@ def main():
     ap.add_argument("--empty", type=Path, default=EMPTY, help="photo of the empty board")
     ap.add_argument("--save-empty", action="store_true", help="the board is empty now: save it as the reference")
     ap.add_argument("--port")
+    ap.add_argument("--vlm", action="store_true", help="the large model labels the blocks and reads the instructions (skill vlm-sort)")
     args = ap.parse_args()
 
     model, info = calibration.load()
+    if not args.image:
+        say("打开摄像头……")
     cam = None if args.image else camera.Camera().open()
     take = (lambda: camera.imread_unicode(args.image)) if args.image else cam.frame
     if args.save_empty:
@@ -205,10 +290,12 @@ def main():
         return
     if not args.empty.exists():
         raise SystemExit(f"no photo of the empty board ({args.empty}): clear the board and run --save-empty")
+    say("加载 CLIP 模型……")
     clip = Recognizer()
     run = camera.run_dir() / f"task_{datetime.datetime.now():%H%M%S}"
 
     def look(name="scene"):
+        say("拍照，找方块和桶……")
         scene = Scene(take(), look.empty, model, info, clip)
         scene.run = run / f"{look.n:02d}"
         camera.write_jpg(scene.run / f"{name}.jpg", scene.frame)
@@ -216,30 +303,59 @@ def main():
 
     look.empty, look.n = camera.imread_unicode(args.empty), 1
     scene = look()
-    scene.describe()
-    camera.write_jpg(scene.run / "seen.jpg", scene.picture())
+    scene.describe(with_blocks=not args.vlm)
+    inv = labelling = None
+    if args.vlm:  # ~40 s, while the arm connects and the first instruction is typed
+        inv = vlm.Inventory(run, camera.write_jpg)
+        say("千问在给方块打标签，每块一个请求同时发（约 6 秒）……")
+        labelling = _Background(inv.start, scene)
+    else:
+        camera.write_jpg(scene.run / "seen.jpg", scene.picture())
+
+    def labelled():
+        """Wait for the model's first look at the board (once)."""
+        nonlocal labelling
+        if labelling is None:
+            return
+        if labelling.is_alive():
+            say("等千问看完图……")
+        seconds, labelling = labelling.result(), None
+        print(f"  the model labelled {len(inv.entries)} block(s) in {seconds} s:", flush=True)
+        inv.describe()
+        scene.captions = inv.captions(scene)
+        camera.write_jpg(scene.run / "seen.jpg", scene.picture())
+
     arm = mc = None
     if not (args.look or args.image):
+        say("连接机械臂，回到起始位置……")
         mc = robot.connect(args.port)
         arm = picker.Picker(mc, take, scene.run, info)
         arm.hub()
     queue, ask = list(args.instructions), not args.instructions and not args.look and not args.image
     try:
         while queue or ask:
+            if not queue:
+                labelled()  # the model's labels are on the screen before an instruction is typed
             text = queue.pop(0) if queue else input("\n指令（直接回车结束）：").strip()
             if not text:
                 break
+            labelled()
             print(f"\n[{look.n}] {text}", flush=True)
             if arm:
                 arm.run = scene.run
             record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), "text": text, "run": scene.run.name}
+            if inv:
+                record["flow"] = "vlm"
             try:
-                record["results"] = carry_out(text, scene, look, arm)
+                if inv:
+                    record["results"] = carry_out_vlm(text, scene, look, inv, arm, record)
+                else:
+                    record["results"] = carry_out(text, scene, look, arm)
                 record["ok"] = all(r.get("ok", True) for r in record["results"])
             except (language.Refused, ValueError, Failed, picker.Unreachable) as exc:
                 print(f"  不执行：{exc}")
-                if arm and arm.maybe_held:
-                    raise
+                if arm and arm.maybe_held:  # let go and go on with the next instruction
+                    arm.recover()
                 record.update(ok=False, refused=str(exc))
             print(f"  result: {json.dumps(record.get('results', record.get('refused')), ensure_ascii=False)}", flush=True)
             with (run / "results.jsonl").open("a", encoding="utf-8") as f:
@@ -249,15 +365,18 @@ def main():
                     f.write(json.dumps({**record, "session": run.name}, ensure_ascii=False) + "\n")
                 look.n += 1
                 scene = look()
+                if inv:
+                    inv.update(scene)
+                    scene.captions = inv.captions(scene)
+                    left = [f"{e['id']} {inv.name(e['id'])}" for e in inv.entries.values() if e["state"] == "on board"]
+                    say("台面上还有：" + ("、".join(left) or "没有方块了"))
+        labelled()  # --look without instructions: still show what the model saw
     except BaseException as exc:
         if mc:
             mc.stop()
-            arm.log("stopped", reason=repr(exc), maybe_held=arm.maybe_held)
-            if arm.maybe_held:
-                print("STOPPED with a block possibly held: pump left ON. Hold the block, then: python scripts/arm_cli.py pump off")
-            else:
-                robot.pump_off(mc)
-                print("STOPPED, pump off")
+            robot.pump_off(mc)  # a block that drops does no harm
+            arm.log("stopped", reason=repr(exc))
+            print("STOPPED, pump off")
         raise
     finally:
         if mc:

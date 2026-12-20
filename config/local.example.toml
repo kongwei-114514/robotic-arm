@@ -17,3 +17,8 @@
 # it is an index whose frame shows the ArUco markers.
 # A selected lens is retried without switching to other cameras.
 # index = 2
+
+[api-key]
+# Keys of the large-model services (main.py --vlm uses qwen: Alibaba Bailian / DashScope).
+# The value needs quotes. Never put a key in a committed file.
+# qwen = "sk-..."

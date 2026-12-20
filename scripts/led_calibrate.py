@@ -5,7 +5,6 @@ point it records get_coords() and finds the Atom LED in the image by switching
 the LED off and on (difference of the two frames).
 
 Current bench (arm and zone as on 2026-12-12); the arm drives to the hub pose first:
-  python scripts/led_calibrate.py --check                  # 2 high points: does config/calibration.json still fit? cubes may stay
   python scripts/led_calibrate.py --replay --zone-clear    # repeat the recorded 48-point grid, Camera Zone EMPTY (~5 min)
 
 New grid for another layout (starts and ends at home):
@@ -33,8 +32,6 @@ from team import ROOT, calibration, camera, kinematics, robot  # noqa: E402
 LIMITS = {"x": (150.0, 280.0), "y": (-120.0, 120.0), "z": (110.0, 260.0)}
 Z_SAFE_WITH_CUBES = 175.0  # cube tops were touched at z~118 (bent-head data): keep >50 mm above
 SAG = 18.0  # replay: lowest reading allowed below a commanded height (measured sag: 7.8-13 mm)
-CHECK_POINTS = ("Z200_R4_C2", "Z200_R4_C4")  # high, near the arm, away from the cables
-CHECK_LIMIT_MM = 1.0  # mean error below this: keep the calibration (doc/teaching_calibration.md section 2.4)
 
 
 def snake_grid(x_rng, y_rng, nx, ny):
@@ -117,20 +114,16 @@ def leave_grid(mc, pts, speed):
 
 
 def replay(args):
-    """--check (2 high points, compares with the calibration) or --replay (whole recorded grid, new data file)."""
+    """--replay: repeat the whole recorded grid into a new data file."""
     model, info = calibration.load()
     path = Path(args.replay or info["source"][0])
     pts = recorded_points(path if path.is_absolute() else ROOT / path)
-    if args.check:
-        pts = [r for r in pts if r["label"] in CHECK_POINTS]
-        if len(pts) != len(CHECK_POINTS):
-            raise SystemExit(f"{path} does not contain {CHECK_POINTS}")
-    elif not args.zone_clear:
+    if not args.zone_clear:
         raise SystemExit("the grid goes down to the cubes: EMPTY the Camera Zone, move the cables away, then add --zone-clear")
     speed = min(args.speed, 15)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    shots = camera.run_dir() / (f"ledcheck_{stamp}" if args.check else f"ledcal_{stamp}")
-    data_file = (shots / "points.jsonl") if args.check else (ROOT / "data" / "calib" / f"led_{stamp}.jsonl")
+    shots = camera.run_dir() / f"ledcal_{stamp}"
+    data_file = ROOT / "data" / "calib" / f"led_{stamp}.jsonl"
     data_file.parent.mkdir(parents=True, exist_ok=True)
     print(f"{len(pts)} point(s) from {rel(ROOT / path)}, speed {speed}\ndata -> {rel(data_file)}")
 
@@ -164,11 +157,7 @@ def replay(args):
     if not errors:
         raise SystemExit("LED not found at any point")
     print(f"error of the CURRENT calibration at these points: mean {sum(errors) / len(errors):.2f} mm, max {max(errors):.2f} mm")
-    if args.check:
-        print("calibration OK, no need to recalibrate" if sum(errors) / len(errors) < CHECK_LIMIT_MM else
-              f"calibration is OFF (mean >= {CHECK_LIMIT_MM:g} mm): run --replay --zone-clear, then scripts/fit_calibration.py")
-    else:
-        print(f"next: python scripts/fit_calibration.py {rel(data_file)}")
+    print(f"next: python scripts/fit_calibration.py {rel(data_file)}")
 
 
 def rel(p):
@@ -177,7 +166,6 @@ def rel(p):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--check", action="store_true", help="2 high points of the recorded grid: does the current calibration still fit?")
     ap.add_argument("--replay", nargs="?", const="", default=None, metavar="FILE",
                     help="repeat a recorded grid (default: the data file of config/calibration.json)")
     ap.add_argument("--test", action="store_true", help="one point only, nothing written to data/calib")
@@ -193,7 +181,7 @@ def main():
     ap.add_argument("--index", type=int, default=None)
     args = ap.parse_args()
     speed = max(1, min(args.speed, 30))
-    if args.check or args.replay is not None:
+    if args.replay is not None:
         return replay(args)
 
     if args.test:

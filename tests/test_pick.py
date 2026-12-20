@@ -1,5 +1,6 @@
 """Pick logic against a simulated arm and block, and the block locator on drawn cubes."""
 
+import copy
 import json
 import tempfile
 import unittest
@@ -118,7 +119,18 @@ class SimCase(unittest.TestCase):
         self.model, self.info = calibration.load()
         self.run_dir = Path(tmp.name)
 
-    def job(self, arm):
+    def job(self, arm, off=(0.0, 0.0)):
+        """A Picker on `arm`, its TYPICAL_OFFSET `off` mm away from cancelling the arm's sideways error over the block.
+
+        The pick does not correct at the hover any more (2026-12-20): only the offset learned beforehand aims the cup,
+        as for the real arm (2-5 mm off at the hover on 2026-12-20). The fake arm's sag alone puts it up to 14 mm off.
+        """
+        (self.run_dir / "probe").mkdir(exist_ok=True)
+        probe = picker.Picker(copy.deepcopy(arm), None, self.run_dir / "probe", self.info)
+        probe.offset = np.zeros(2)
+        probe.choose_tilt(arm.at)
+        _, tip = probe.go(arm.at, picker.HOVER_READ + 5, 15, picker.LOWEST_Z)
+        self.enterContext(patch.object(picker, "TYPICAL_OFFSET", tuple(np.subtract(arm.at, tip) + off)))
         return picker.Picker(arm, lambda: np.zeros((9, 16, 3), np.uint8), self.run_dir, self.info)
 
 
@@ -171,11 +183,20 @@ class PickTest(SimCase):
                 self.assertTrue(self.job(arm).pick(self.BLOCK))
                 self.assertNotIn((robot.PUMP_PIN, 1), arm.outputs)
 
-    def test_a_few_mm_off_do_not_stop_the_pick(self):
-        job = self.job(FakeArm())
-        job.correct = lambda error: None  # never gets closer than the first try
-        with patch.object(picker, "TYPICAL_OFFSET", (6.0, 2.0)):
-            self.assertTrue(job.pick(self.BLOCK))
+    def test_pick_goes_straight_down_without_sideways_corrections(self):
+        """2026-12-20: corrections at the hover did not bring the cup closer, tilted it, and a block fell off on the way."""
+        job = self.job(FakeArm(), off=(4.0, -3.0))  # 5 mm off: nothing corrects it, the cup is still on the top face
+        self.assertTrue(job.pick(self.BLOCK))
+        log = [json.loads(s) for s in (job.run / "log.jsonl").read_text().splitlines()]
+        self.assertEqual(len({tuple(e["command"][:2]) for e in log if e["event"] == "at"}), 1)  # one place, up and down
+        self.assertGreater([e["aim"] for e in log if e["event"] == "contact"][0], 3.0)  # the 5 mm stayed
+
+    def test_cup_that_would_miss_the_top_face_is_not_lowered(self):
+        arm = FakeArm()
+        job = self.job(arm, off=(12.0, 0.0))
+        self.assertFalse(job.pick(self.BLOCK))
+        self.assertNotIn((robot.PUMP_PIN, 0), arm.outputs)  # the pump never started
+        self.assertGreater(arm.lowest, picker.HOVER_READ - 5)
 
     def test_recover_goes_up_before_it_goes_home(self):
         arm = FakeArm()
