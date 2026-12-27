@@ -296,7 +296,6 @@ class Picker:
             rise = float(c[2] - z - self.free)
             off = tip - xy
             trace.append([z, round(c[2], 2), *off.round(2).tolist()])
-            self.log("probe", target=z, measured=c[2], tip_delta=off.round(2).tolist(), rise=rise)
             if c[2] < self.lowest:
                 raise robot.Blocked("cup below calibrated floor")
             if rise >= PRESS and c[2] <= self.heights["contact_max"]:
@@ -383,10 +382,7 @@ class Picker:
         for q in via:
             self.joints(q, 25, 195)
         a = self.joints(over, 25, 195)
-        over_frame = self.take_frame()
-        camera.write_jpg(self.run / "over_bin.jpg", over_frame)
-        if self.heights.get("approach"):
-            camera.write_jpg(self.run / f"over_bin_{datetime.datetime.now():%H%M%S_%f}.jpg", over_frame)
+        camera.write_jpg(self.run / "over_bin.jpg", self.take_frame())
         # Correct position and sag once from the reading, then let go wherever that ends inside the tolerance.
         shift = back + (center + back - held.middle(a)[:2])
         low = drop_low + (carry_low - held.corners(a)[:, 2].min())

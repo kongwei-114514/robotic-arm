@@ -1,13 +1,12 @@
 """Fit the overhead camera model from LED calibration data (doc/teaching_calibration.md section 2).
 
-  python scripts/fit_calibration.py                          # newest data/calib/led_*.jsonl
-  python scripts/fit_calibration.py FILE [FILE ...] --led-to-tip 95
-  python scripts/fit_calibration.py --only-led-to-tip 95     # just set D in config/calibration.json
+  python scripts/fit_calibration.py FILE [FILE ...] --led-to-tip D --led-to-flange L
+  python scripts/fit_calibration.py --out PROFILE --only-led-to-tip D
 
 Fits 'dlt' (linear) and 'pinhole_k1k2' (with radial distortion), drops LED
 misdetections, prints reprojection (px) and plane (mm) errors including
 leave-one-out, saves the model with the smaller leave-one-out error to
-config/calibration.json, and draws runs/<date>/calib_overlay.jpg
+config/benches/<first input stem>.json or --out, and draws runs/<date>/calib_overlay.jpg
 (green = observed LED, red = model).
 """
 import argparse
@@ -20,8 +19,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
 from team import ROOT, calibration, camera, kinematics  # noqa: E402
-
-CALIB_DIR = ROOT / "data" / "calib"
 
 
 def repo_path(f):
@@ -77,22 +74,37 @@ def main():
     ap.add_argument("--led-to-tip", type=float, default=None, help="D: LED face to suction tip along the tool axis (mm)")
     ap.add_argument("--only-led-to-tip", type=float, default=None, help="only update D in the existing calibration")
     ap.add_argument("--kind", choices=["auto", *calibration.KINDS], default="auto")
-    ap.add_argument("--out", default=str(calibration.CAL_FILE))
+    ap.add_argument("--out", type=Path, help="output profile, required for --only-led-to-tip")
     args = ap.parse_args()
-    out = Path(args.out)
-    old = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
-    distance = args.led_to_flange if args.led_to_flange is not None else old.get("led_to_flange_mm", 0.)
+
+    def check_tip(tip, flange):
+        if tip is not None and (not np.isfinite(tip) or tip <= (flange or 0)):
+            ap.error("LED 到吸嘴尖的距离 D 应大于 LED 到法兰的距离 L。")
 
     if args.only_led_to_tip is not None:
-        model, data = calibration.load(out)
+        if not args.out or args.files or args.led_to_tip is not None or args.led_to_flange is not None:
+            ap.error("--only-led-to-tip requires --out PROFILE and no sample files")
+        out = args.out
+        _, data = calibration.load(out)
+        check_tip(args.only_led_to_tip, data.get("led_to_flange_mm"))
         data["led_to_tip_mm"] = args.only_led_to_tip
         out.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"led_to_tip_mm = {args.only_led_to_tip} -> {out}")
         return
 
-    files = args.files or sorted(CALIB_DIR.glob("led_*.jsonl"))[-1:]
-    if not files:
-        raise SystemExit("no data/calib/led_*.jsonl yet: run scripts/led_calibrate.py --zone-clear first")
+    if not args.files:
+        ap.error("请指定本次采集的 LED 采样文件，例如 data/calib/led_<时间>.jsonl。")
+    files = args.files
+    out = args.out or ROOT / "config" / "benches" / (Path(files[0]).stem + ".json")
+    if out.exists():
+        ap.error(f"标定文件已存在，请用 --out 指定新文件以保留原有参数：{out}")
+    distance = args.led_to_flange
+    if distance is None or not np.isfinite(distance) or distance < 0:
+        ap.error("请用 --led-to-flange L 指定 LED 到法兰的距离（毫米）。")
+    check_tip(args.led_to_tip, distance)
+    for file in files:
+        if not Path(file).is_file():
+            ap.error(f"找不到 LED 采样文件：{file}")
     meta, xyz, uv, ids = load_points(files, distance)
     size = tuple(meta["image_size"]) if meta else (1920, 1080)
     print(f"{len(xyz)} points with an LED from {[str(f) for f in files]}")
@@ -136,22 +148,19 @@ def main():
     verdict = "OK" if errs["loo_plane_mm"]["mean"] < 2.0 else "NOT GOOD ENOUGH (target: leave-one-out mean < 2 mm)"
     print(f"leave-one-out plane error {errs['loo_plane_mm']['mean']:.2f} mm mean, {errs['loo_plane_mm']['max']:.2f} mm max -> {verdict}")
 
-    led_to_tip = args.led_to_tip if args.led_to_tip is not None else old.get("led_to_tip_mm")
     extra = {
         "source": [repo_path(f) for f in files],
         "n_points": int(len(xyz)), "dropped": dropped, "errors": errs,
-        "image_size": list(size), "camera": "overhead camera, VID_32E4 (centered view)",
+        "image_size": list(size),
         "camera_index_at_calibration": meta.get("camera") if meta else None,
         "markers_at_calibration": meta.get("markers") if meta else None,
         "rxyz": meta.get("rxyz") if meta else None,
-        "led_to_tip_mm": led_to_tip,
+        "led_to_tip_mm": args.led_to_tip,
         "led_to_flange_mm": distance,
-        "tool_offset_xy": old.get("tool_offset_xy", [0.0, 0.0]),
-        "dimensions_source": old.get("dimensions_source"),
     }
-    print(f"saved -> {calibration.save(model, extra, out)}")
-    if led_to_tip is None:
-        print("led_to_tip_mm not set yet: measure D and run  fit_calibration.py --only-led-to-tip D")
+    print(f"saved -> {calibration.save(model, extra, path=out)}")
+    if args.led_to_tip is None:
+        print(f'LED-to-tip distance missing. After measuring D, run python scripts/fit_calibration.py --out "{out}" --only-led-to-tip D')
     if args.skip_overlay:
         return
     img = overlay(meta, model, xyz, uv, camera.run_dir() / "calib_overlay.jpg")

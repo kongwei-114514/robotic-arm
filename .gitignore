@@ -1,6 +1,10 @@
 # ---- Machine-local settings: every computer keeps its own ----
 # Serial port / camera index of this laptop (template: config/local.example.toml)
 config/local.toml
+# Each bench uses its own measured calibration, observations and reference photo.
+config/benches/
+data/calib/led_*.jsonl
+*.empty.jpg
 # Environment variables, API keys
 .env
 .env.*

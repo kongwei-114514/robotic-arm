@@ -1,12 +1,15 @@
 """Estimate the effective optical block-top plane from paired bench captures without moving the arm."""
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from team import blocks, calibration, camera
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root
+
+from team import ROOT, blocks, calibration, camera, config  # noqa: E402
 
 
 def measure(first, second, left, right, block, info):
@@ -70,9 +73,9 @@ def main():
     if len(args.pairs) % 2:
         ap.error("incomplete pair")
     first, info = calibration.load(args.profile)
-    stereo = json.loads(Path(info["secondary"]["calibration"]).read_text(encoding="utf8"))
+    stereo = json.loads((ROOT / info["secondary"]["calibration"]).read_text(encoding="utf8"))
     second = calibration.CameraModel.from_dict(stereo["cameras"]["secondary"]["model"])
-    empty = camera.imread_unicode(info["background"])
+    empty = camera.imread_unicode(config.reference_photo(args.profile, info))
     rows = []
     # Locate the top faces before fitting. Do not feed a previous optical correction back into the fit.
     info.pop("optical_top_plane", None)

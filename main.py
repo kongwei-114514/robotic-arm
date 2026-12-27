@@ -12,9 +12,9 @@ Each time: photo -> find the blocks and bins -> match the instruction (CLIP) ->
 pick -> drop -> photo. A block that did not come along is tried a second time.
 With --vlm (skill vlm-sort) the large model labels every block once at the start
 and picks the blocks by number for each instruction; see team/vlm.py.
-Needs data/captures/empty_board.jpg (save one with --save-empty when the board
-is empty). Pictures, decisions and results go to runs/<date>/task_<time>/ and
-runs/trials.jsonl.
+Select the current calibration with --calibration or [bench] in config/local.toml.
+Use --save-empty on the empty board to save this profile's reference photo.
+Pictures, decisions and results go to runs/<date>/task_<time>/ and runs/trials.jsonl.
 """
 import argparse
 import datetime
@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 import types
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +31,6 @@ import numpy as np
 from team import ROOT, bins, blocks, calibration, camera, config, language, picker, robot, say, vlm
 from team.recognize import Recognizer, choose, cube_color, face_image
 
-EMPTY = ROOT / "data" / "captures" / "empty_board.jpg"
 TRIALS = ROOT / "runs" / "trials.jsonl"
 
 
@@ -292,31 +292,39 @@ def main():
     ap.add_argument("instructions", nargs="*")
     ap.add_argument("--look", action="store_true", help="no motion, the arm is not even connected")
     ap.add_argument("--image", type=Path, help="use this photo instead of the camera (implies --look)")
-    ap.add_argument("--calibration", type=Path, help="calibration for the active workbench")
-    ap.add_argument("--empty", type=Path, help="photo of the empty board")
+    ap.add_argument("--calibration", type=Path, help="override [bench].calibration for this run")
+    ap.add_argument("--empty", type=Path, help="override the empty-board photo for this run")
     ap.add_argument("--save-empty", action="store_true", help="the board is empty now: save it as the reference")
     ap.add_argument("--port")
-    ap.add_argument("--record", action="store_true", help="record the workbench from the command prompt until exit")
     ap.add_argument("--vlm", action="store_true", help="the large model labels the blocks and reads the instructions (skill vlm-sort)")
     args = ap.parse_args()
-    if args.record and args.image:
-        ap.error("--record requires the live camera")
-
     profile = config.active_calibration(args.calibration)
     model, info = calibration.load(profile)
-    say(f"标定 {profile}  实测点 {info.get('n_points', '?')}  吸盘偏移 {info.get('tool_center_in_flange_mm', '默认')}")
-    if info.get("pick_heights_mm"):
-        say(f"拾取高度（毫米）{info['pick_heights_mm']}")
-    empty_path = args.empty or ROOT / info.get("background", EMPTY)
-    if not args.image:
-        say("打开摄像头……")
-    cam = None if args.image else camera.Camera().open()
-    take = (lambda: camera.imread_unicode(args.image)) if args.image else cam.frame
+    empty_path = config.reference_photo(profile, info, args.empty)
+    say(f"工作台标定 {profile}，空台面照片 {empty_path}")
     if args.save_empty:
-        print("saved", camera.write_jpg(empty_path, take()))
-        return
-    if not empty_path.exists():
-        raise SystemExit(f"no photo of the empty board ({empty_path}): clear the board and run --save-empty")
+        if empty_path.resolve() == profile.resolve():
+            ap.error("空台面照片不能覆盖标定文件，请检查 --empty 和 background。")
+    else:
+        if any(info.get(key) is None for key in ("led_to_tip_mm", "led_to_flange_mm")):
+            ap.error(f"标定文件 {profile} 缺少工具尺寸，请核对 led_to_tip_mm 和 led_to_flange_mm。")
+        if not empty_path.is_file():
+            ap.error(f"缺少空台面照片 {empty_path}。请清空台面后用 --save-empty 拍摄，或用 --empty 指定照片。")
+        if not (args.look or args.image):
+            missing = calibration.missing_motion_settings(info)
+            if missing:
+                ap.error(f"工作台缺少实机参数 {', '.join(missing)}。请先核对本机示教数据，可用 --look 检查画面。")
+
+    with (nullcontext() if args.image else camera.Camera()) as cam:
+        if args.save_empty:
+            frame = camera.imread_unicode(args.image) if args.image else cam.frame()
+            print("saved", camera.write_jpg(empty_path, frame))
+            return
+        run_session(args, profile, model, info, empty_path, cam)
+
+
+def run_session(args, profile, model, info, empty_path, cam):
+    take = cam.frame if cam is not None else lambda: camera.imread_unicode(args.image)
     say("加载 CLIP 模型……")
     clip = Recognizer()
     run = camera.run_dir() / f"task_{datetime.datetime.now():%H%M%S}"
@@ -381,17 +389,12 @@ def main():
         if inv and labelling is None:
             labelling = start_labelling()
         while queue or ask:
-            labelled()  # Show labels before the first command and start video with the ready system.
-            if args.record and cam.recording is None:
-                video = run / "workbench.mp4"
-                cam.record(video)
-                say(f"俯视录像已开始。直接回车结束任务并保存到 {video}")
+            labelled()
             if ask and info.get("hub_angles"):
                 say("实机模式。请在工作区外操作，按回车执行，Ctrl+C 中止。")
             text = queue.pop(0) if queue else input("\n指令（直接回车结束）：").strip()
             if not text:
                 break
-            labelled()
             print(f"\n[{look.n}] {text}", flush=True)
             if arm:
                 if inv and info.get("hub_angles"):
@@ -439,8 +442,6 @@ def main():
     finally:
         if mc:
             mc._serial_port.close()
-        if cam:
-            cam.close()
         print(f"log -> {run.relative_to(ROOT)}")
 
 

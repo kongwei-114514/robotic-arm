@@ -1,25 +1,75 @@
 """Regression tests for an inclined camera and the removable suction head. No robot or API."""
+import io
+import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
+import main
 from scripts.fit_block_plane import fit_plane
-from team import blocks, calibration, config, kinematics, picker, robot
+from team import ROOT, blocks, calibration, config, kinematics, picker, robot
 
 
 class BenchModelTest(unittest.TestCase):
     def test_local_and_explicit_profile_precedence(self):
         with patch.object(config, "load_local", return_value={"bench": {"calibration": "runs/local.json"}}):
-            self.assertEqual(config.active_calibration().name, "local.json")
+            self.assertEqual(config.active_calibration(), ROOT / "runs/local.json")
             self.assertEqual(config.active_calibration(Path("other.json")), Path("other.json"))
-        with patch.object(config, "load_local", return_value={}):
-            self.assertEqual(config.active_calibration(), calibration.CAL_FILE)
+
+    def test_unselected_bench_does_not_use_the_archived_profile(self):
+        for local in ({}, {"bench": "lab"}, {"bench": {}}, {"bench": {"calibration": "  "}}):
+            with self.subTest(local=local), patch.object(config, "load_local", return_value=local):
+                with self.assertRaisesRegex(SystemExit, "--calibration"):
+                    calibration.load()
+
+    def test_invalid_selection_stops_before_opening_devices(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        broken = directory / "broken.json"
+        broken.write_text('{"model": {}}', encoding="utf-8")
+        # Even if a local profile is set, a bad command-line override must not fall back.
+        settings = {"bench": {"calibration": str(calibration.CAL_FILE)}}
+        camera = self.enterContext(patch("main.camera.Camera"))
+        connect = self.enterContext(patch("main.robot.connect"))
+        with patch.object(config, "load_local", return_value=settings):
+            for f in (directory / "missing.json", directory, broken):
+                with self.subTest(path=f), patch("sys.argv", ["main.py", "--calibration", str(f)]):
+                    with self.assertRaisesRegex(SystemExit, "标定文件"):
+                        main.main()
+        camera.assert_not_called()
+        connect.assert_not_called()
+
+    def test_reference_photo_follows_the_selected_profile(self):
+        profile = Path("profiles/a.json")
+        self.assertEqual(config.reference_photo(profile, {}), Path("profiles/a.empty.jpg"))
+        info = {"background": "runs/reference.jpg"}
+        self.assertEqual(config.reference_photo(profile, info), ROOT / info["background"])
+        self.assertEqual(config.reference_photo(profile, info, Path("b.jpg")), Path("b.jpg"))
+
+    def test_save_empty_then_switch_workbenches(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        a, b = directory / "a.json", directory / "b.json"
+        for profile in (a, b):
+            profile.write_bytes(calibration.CAL_FILE.read_bytes())
+        camera = self.enterContext(patch("main.camera.Camera"))
+        connect = self.enterContext(patch("main.robot.connect"))
+        camera.return_value.__enter__.return_value.frame.return_value = np.zeros((20, 30, 3), np.uint8)
+        with patch("sys.argv", ["main.py", "--calibration", str(a), "--save-empty"]):
+            main.main()
+        self.assertTrue((directory / "a.empty.jpg").is_file())
+        camera.return_value.__exit__.assert_called_once()
+        with patch("sys.argv", ["main.py", "--calibration", str(b)]), redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                main.main()
+        self.assertIn("b.empty.jpg", err.getvalue())
+        camera.assert_called_once()
+        connect.assert_not_called()
 
     def test_optical_plane_and_camera_ray_intersect(self):
-        m, info = calibration.load()
+        m, info = calibration.load(calibration.CAL_FILE)
         xyz = [147., -83., -47.9]
         uv = m.project([xyz])[0]
         approx = m.to_plane([uv], -50.)[0]
@@ -27,6 +77,25 @@ class BenchModelTest(unittest.TestCase):
         b = blocks.apply_top_plane(m, info, {"xy": approx, "uv": uv})
         np.testing.assert_allclose(b["xy"], xyz[:2], atol=.02)
         self.assertAlmostEqual(blocks.top_z(info, b), xyz[2], places=2)
+
+    def test_camera_only_profile_allows_preview_but_cannot_move_arm(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = folder / "bench.json"
+        profile.write_bytes(calibration.CAL_FILE.read_bytes())
+        main.camera.write_jpg(profile.with_suffix(".empty.jpg"), np.zeros((20, 30, 3), np.uint8))
+        argv = ["main.py", "--calibration", str(profile)]
+        connect = self.enterContext(patch("main.robot.connect"))
+        camera = self.enterContext(patch("main.camera.Camera"))
+        with patch("sys.argv", argv), redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                main.main()
+        for field in ("tool_center_in_flange_mm", "pick_heights_mm", "bin_layout"):
+            self.assertIn(field, err.getvalue())
+        camera.assert_not_called()
+        with patch("sys.argv", [*argv, "--look"]), patch("main.run_session") as preview:
+            main.main()
+            preview.assert_called_once()
+        connect.assert_not_called()
 
     def test_broken_edges_need_a_visible_label_on_white_board(self):
         # Neighbouring cube sides sometimes enclose a brownish shadow.

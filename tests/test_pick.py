@@ -116,7 +116,7 @@ class SimCase(unittest.TestCase):
         self.enterContext(patch("time.sleep"))
         clock = iter(np.arange(0, 1e5, 0.2))
         self.enterContext(patch("team.robot.time.time", lambda: float(next(clock))))
-        self.model, self.info = calibration.load()
+        self.model, self.info = calibration.load(calibration.CAL_FILE)
         self.run_dir = Path(tmp.name)
 
     def job(self, arm, off=(0.0, 0.0)):
@@ -293,7 +293,7 @@ class BinTest(SimCase):
 
 class LocateTest(unittest.TestCase):
     def test_top_face_center_of_drawn_cubes(self):
-        model, info = calibration.load()
+        model, info = calibration.load(calibration.CAL_FILE)
         top = calibration.surface_z(blocks.CONTACT_Z, info["led_to_tip_mm"])
         empty = np.full((1080, 1920, 3), (90, 150, 200), np.uint8)
         for x, y, deg in ((149, -104, 20), (170, -130, 65), (130, -95, 0)):
@@ -305,7 +305,7 @@ class LocateTest(unittest.TestCase):
             self.assertLess(np.linalg.norm(np.subtract(found[0]["xy"], [x, y])), 1.0)
 
     def test_touching_blocks_are_separated(self):
-        model, info = calibration.load()
+        model, info = calibration.load(calibration.CAL_FILE)
         top = calibration.surface_z(blocks.CONTACT_Z, info["led_to_tip_mm"])
         empty = np.full((1080, 1920, 3), (90, 150, 200), np.uint8)
         frame = empty.copy()

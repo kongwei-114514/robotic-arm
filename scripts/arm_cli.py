@@ -17,7 +17,7 @@ auto-detection (team/config.py). Run from the repo root with the media-cog env:
   Pump / LED
     python scripts/arm_cli.py pump on|off
     python scripts/arm_cli.py led on|off
-  Calibrated (needs config/calibration.json, see doc/teaching_calibration.md)
+  Calibrated (set [bench].calibration in config/local.toml, see doc/teaching_calibration.md)
     python scripts/arm_cli.py where U V --contact-z Z            # pixel -> arm (x, y) on that surface, no motion
     python scripts/arm_cli.py hover-pixel U V --contact-z Z [--above 30]   # hover over that pixel
   Teach by hand (see doc/teaching_calibration.md)
@@ -36,7 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # repo root, for `import team`
 
-from team import blocks, calibration, camera, picker, robot, teach  # noqa: E402
+from team import calibration, camera, picker, robot, teach  # noqa: E402
 
 
 def report(tag, angles, coords, reached, target=None):
@@ -57,11 +57,21 @@ def pixel_target(args):
     model, cal = calibration.load()
     d = args.led_to_tip if args.led_to_tip is not None else cal.get("led_to_tip_mm")
     if d is None:
-        raise SystemExit("LED-to-tip distance unknown: pass --led-to-tip D or run fit_calibration.py --only-led-to-tip D")
+        raise SystemExit("LED-to-tip distance unknown: pass --led-to-tip D or run fit_calibration.py --out PROFILE --only-led-to-tip D")
     u, v = (float(s) for s in args.vals)
     x, y = model.to_plane([[u, v]], calibration.surface_z(args.contact_z, d))[0]
     ox, oy = cal.get("tool_offset_xy", [0.0, 0.0])
-    return float(x + ox), float(y + oy)
+    target = float(x + ox), float(y + oy)
+    if args.cmd == "hover-pixel":
+        if not cal.get("zone_px") or cal.get("led_to_flange_mm") is None:
+            raise SystemExit("悬停前请核对当前工作台的 zone_px 和 led_to_flange_mm。")
+        x0, y0, x1, y1 = cal["zone_px"]
+        if not (x0 <= u <= x1 and y0 <= v <= y1):
+            raise SystemExit("this pixel is not on the wooden board: the arm would come down on a bin")
+        tool = d - cal["led_to_flange_mm"]
+        if picker.lean_for(target, tool, (0, 0)) != 0:
+            raise SystemExit(f"({target[0]:.0f}, {target[1]:.0f}) mm is out of reach with the tool upright")
+    return target
 
 
 def main():
@@ -92,8 +102,9 @@ def main():
         print(f"camera {idx}: saved", camera.save(frame, name))
         print("markers", camera.markers(frame))
         return
-    if args.cmd == "where":
+    if args.cmd in ("where", "hover-pixel"):
         x, y = pixel_target(args)
+    if args.cmd == "where":
         print(f"pixel ({args.vals[0]}, {args.vals[1]}) on the surface touched at z={args.contact_z} -> arm x={x:.1f} y={y:.1f}")
         return
 
@@ -149,12 +160,6 @@ def main():
             robot.set_led(mc, robot.LED_ON if args.vals[0] == "on" else robot.LED_OFF)
             print("led", args.vals[0])
         elif args.cmd == "hover-pixel":
-            x, y = pixel_target(args)
-            (u, v), (x0, y0, x1, y1) = map(float, args.vals), blocks.ZONE_PX
-            if not (x0 <= u <= x1 and y0 <= v <= y1):
-                raise SystemExit("this pixel is not on the wooden board: the arm would come down on a bin")
-            if picker.lean_for((x, y), 76.24, (0, 0)) != 0:
-                raise SystemExit(f"({x:.0f}, {y:.0f}) mm is out of reach with the tool upright")
             z = args.contact_z + max(args.above, 20.0)
             print(f"pixel ({args.vals[0]}, {args.vals[1]}) -> hover at measured ({x:.1f}, {y:.1f}, {z:.1f})")
             robot.leave_home(mc, speed)

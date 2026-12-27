@@ -29,21 +29,36 @@ python -m venv .venv
 然后把 `config/local.example.toml` 复制成 `config/local.toml`，填本机设置：
 
 - **串口**：只接一台机械臂时可以不填，会自动识别。
-- **摄像头**：填 `usb_vid` / `usb_pid`，不要用 `index`，因为重新插拔后编号会变。我们的俯视镜头是 `0x32E4` / `0x9422`。
+- **摄像头**可按 `usb_vid` 和 `usb_pid` 选择。两台摄像头型号相同时，用 `usb_path` 指定俯视镜头，避免插拔后选错。
 
-识别用的 CLIP 权重约 600 MB，只需下载一次，之后离线可用：
+识别用的 CLIP 权重约 600 MB。下载和运行时用同一个 `HF_HOME`。如果权重已经缓存在项目的 `models/hf/hub`，可在仓库根目录执行 `$env:HF_HOME = (Resolve-Path 'models/hf').Path`，然后从同一个 PowerShell 窗口启动程序。
+
+`console.cmd` 按 `PY`、项目 `.venv`、当前环境的 `python` 顺序选择解释器，沿用当前环境的缓存设置。
 
 ```powershell
 hf download laion/CLIP-ViT-B-16-laion2B-s34B-b88K open_clip_model.safetensors --revision 7288da5a0d6f0b51c4a2b27c624837a9236d0112
 ```
 
-## 运行
+## 选择工作台
 
-先清空 Camera Zone 拍一张空台面照片（摄像头挪过才要重拍），再放方块。方块可以紧挨着，放在木板上任何位置都行（靠近底座的会自动倾斜吸嘴去抓），桶可以随便挪，程序每次都会重新找。
+换机械臂、移动底座或更换俯视镜头后，按[标定和示教步骤](doc/teaching_calibration.md)重新采样和拟合。先在 `config/local.toml` 的 `[bench]` 段填入本次标定文件，路径相对仓库根目录。正式分拣还需补齐第 2.5 节列出的工作台参数。
+
+```toml
+[bench]
+calibration = "config/benches/bench-a.json"
+```
+
+也可用 `--calibration 文件路径` 临时指定，以本次命令为准。未指定工作台或文件无效时，主程序会在打开相机和串口前退出。程序无法自动判断机械臂是否已更换，换机后要更新上面的路径。
+
+清空方块区，拍一张空台面照片。默认与标定文件同目录，例如 `bench-a.empty.jpg`。标定文件中的 `background` 可指定其他路径，命令行 `--empty` 优先级最高。拍摄和读取使用同一规则。
 
 ```powershell
 python main.py --save-empty
 ```
+
+## 运行
+
+放回方块后，先用 `python main.py --look` 核对启动时显示的标定文件、空台面照片和识别结果。确认现场可以运动后再执行分拣。
 
 ```powershell
 python main.py "把闹钟放进绿桶" "put the rose into bin C"
@@ -78,7 +93,7 @@ python scripts/check_stationary.py
 | 看状态 / 拍一张图 | `python scripts/arm_cli.py status` / `snap --name test` |
 | 去中转点 / 回零位 | `python scripts/arm_cli.py hub` / `home` |
 | 开关吸泵 | `python scripts/arm_cli.py pump on` / `pump off` |
-| 摄像头被挪动后手动重标：跑 48 点，再拟合 | `python scripts/led_calibrate.py --replay --zone-clear`，然后 `python scripts/fit_calibration.py` |
+| 换臂或移动相机后重新标定 | 按[标定步骤](doc/teaching_calibration.md)采样，指定本次采样文件、工具尺寸和输出路径 |
 | 人递方块，测试放置路线 | `python scripts/place_test.py bin_D` |
 
 每个脚本都支持 `--help`，开头的说明里写了安全要求。
@@ -89,7 +104,8 @@ python scripts/check_stationary.py
 ├── main.py                    # 入口：指令 → 识别 → 抓取 → 投放
 ├── config/
 │   ├── local.example.toml     # 本机设置模板：复制成 local.toml 再改（local.toml 不提交）
-│   └── calibration.json       # 相机标定结果（和工作台有关，提交）
+│   ├── benches/               # 本机工作台的标定文件和空台面照片，不提交
+│   └── calibration.json       # 历史标定样例，仅供显式指定的离线回放
 ├── team/                      # 共享代码（Python 包）
 │   ├── config.py              # 本机设置、自动识别串口、按 USB 标识选摄像头
 │   ├── robot.py               # 连接、移动（move_joints_safe：先检查路径再动，边动边看）、吸泵、LED、带接触检测的下降
@@ -114,7 +130,7 @@ python scripts/check_stationary.py
 ├── tests/                     # 离线测试，不连硬件
 ├── data/
 │   ├── teach/                 # 示教记录、手送轨迹、放置路线（提交）
-│   ├── calib/                 # 标定原始数据（提交）
+│   ├── calib/                 # 已有离线测试样本，新增 LED 采样保留在本机
 │   └── captures/              # 【不提交】本机参考图
 ├── runs/                      # 【不提交】每次运行的图片和日志
 └── doc/                       # 文档，见下
@@ -137,11 +153,11 @@ python scripts/check_stationary.py
 
 **提交：**
 - 在分支上改，提 PR 合并到 `main`。合并前跑一遍离线测试。
-- 本机设置（`config/local.toml`）、照片和日志（`runs/`、`data/captures/`）不提交；标定和示教数据要提交，组员共用。
+- 本机设置、模型缓存、照片、日志和新采集的标定数据保留在本机。仓库中的历史样本供离线测试使用。
 - 实机跑过的代码要连启动入口一起提交，否则别人没法复现。
 
 **机械臂安全：**
 - 放松舵机前必须有人扶住机械臂。
 - 没有示教过高度的地方，不允许往下探。
 - 末端在低处时，先抬高再回零。
-- 标定已经定下来，不检查也不重标：12-19 实测不重新标定也能准确抓取。摄像头真被挪动时肉眼看得出来，由人决定手动重标（见 [标定方案](doc/teaching_calibration.md) 第 2.4 节）。
+- 更换机械臂、底座或相机后重新标定，切换到新文件并核对工作台设置。详见[标定方案](doc/teaching_calibration.md)第 2.4 节。

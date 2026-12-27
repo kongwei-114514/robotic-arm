@@ -1,15 +1,54 @@
 """Offline checks for the calibration replay and the guarded joint move."""
 
+import io
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 
+from scripts import arm_cli, fit_calibration, led_calibrate
 from scripts.led_calibrate import SAG, measure, recorded_points
 from team import ROOT, calibration, kinematics, robot
 
 GRID = ROOT / "data/calib/led_20261212_205629.jsonl"
 CAMERA_MOUNT = np.array([199.0, -120.0, 390.0])
+
+
+class ProfileSelectionTest(unittest.TestCase):
+    def test_fit_requires_explicit_samples_and_never_reuses_existing_output(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "bench.json"
+        out.write_bytes(calibration.CAL_FILE.read_bytes())
+        for args, error in [([], "LED"), (["--only-led-to-tip", "150"], "--out"),
+                            ([str(GRID)], "--led-to-flange"),
+                            ([str(GRID), "--out", str(out)], "已存在")]:
+            with self.subTest(args=args), patch("sys.argv", ["fit_calibration.py", *args]), \
+                    redirect_stderr(io.StringIO()) as err, patch.object(fit_calibration, "load_points") as load:
+                with self.assertRaises(SystemExit):
+                    fit_calibration.main()
+                self.assertIn(error, err.getvalue())
+                load.assert_not_called()
+        self.assertEqual(out.read_bytes(), calibration.CAL_FILE.read_bytes())
+
+    @patch("team.robot.connect")
+    def test_replay_never_guesses_a_grid(self, connect):
+        for source in (None, "combined report", ["a", "b"]):
+            with self.subTest(source=source), patch.object(calibration, "load", return_value=(None, {"source": source})):
+                with self.assertRaisesRegex(SystemExit, "--replay FILE"):
+                    led_calibrate.replay(Mock(replay="", zone_clear=True))
+        connect.assert_not_called()
+
+    @patch("team.robot.connect")
+    def test_hover_rejects_pixel_outside_selected_zone_before_connection(self, connect):
+        model, info = calibration.load(calibration.CAL_FILE)
+        info["zone_px"] = [100, 100, 500, 500]
+        args = ["arm_cli.py", "hover-pixel", "900", "600", "--contact-z", "120"]
+        with patch.object(calibration, "load", return_value=(model, info)), patch("sys.argv", args):
+            with self.assertRaisesRegex(SystemExit, "not on the wooden board"):
+                arm_cli.main()
+        connect.assert_not_called()
 
 
 class ReplayTest(unittest.TestCase):

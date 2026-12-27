@@ -1,6 +1,5 @@
 # Per-computer settings. Copy this file to config/local.toml (git-ignored)
-# and edit it for your own laptop. Anything left commented out falls back to
-# auto-detection or the script's default. See team/config.py.
+# and edit it for your own laptop. See team/config.py.
 
 [robot]
 # Serial port of the arm's Basic (Device Manager > Ports, "USB-Enhanced-SERIAL CH9102").
@@ -22,8 +21,9 @@
 # index = 2
 
 [bench]
-# Optional station profile for main.py and console.cmd. Paths are relative to the repository.
-# calibration = "runs/review/my_bench/calibration_sorting.json"
+# Select the calibrated arm and bench before sorting. Relative paths start at the repository root.
+# Change this after swapping hardware. main.py --calibration overrides it for one run.
+# calibration = "config/benches/bench-a.json"
 
 [api-key]
 # Keys of the large-model services (main.py --vlm uses qwen: Alibaba Bailian / DashScope).
