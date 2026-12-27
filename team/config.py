@@ -25,6 +25,16 @@ def load_local():
     return {}
 
 
+def active_calibration(override=None):
+    """An explicit path wins. Never silently replace a missing local profile with the old one."""
+    from pathlib import Path
+
+    if override is not None:
+        return Path(override)
+    setting = load_local().get("bench", {}).get("calibration", "config/calibration.json")
+    return ROOT / setting
+
+
 def find_arm_port():
     from serial.tools import list_ports
 
@@ -50,13 +60,17 @@ def resolve_port(cli_port=None):
 def camera_index():
     """Resolve a configured USB device each time, since DirectShow indices change."""
     cfg = load_local().get("camera", {})
-    if "usb_vid" not in cfg:
+    path = cfg.get("usb_path")
+    if "usb_vid" not in cfg and not path:
         return cfg.get("index")
     import cv2
     from cv2_enumerate_cameras import enumerate_cameras
 
-    wanted = cfg["usb_vid"], cfg["usb_pid"]
+    wanted = (cfg["usb_vid"], cfg["usb_pid"]) if "usb_vid" in cfg else None
     for c in enumerate_cameras(cv2.CAP_DSHOW):
-        if (c.vid, c.pid) == wanted:
-            return c.index
-    raise SystemExit("overhead camera not found: check its USB cable")
+        if wanted is not None and (c.vid, c.pid) != wanted:
+            continue
+        if path and (c.path or "").casefold() != path.casefold():
+            continue
+        return c.index
+    raise SystemExit("configured overhead camera not found: check its USB connection and camera settings")

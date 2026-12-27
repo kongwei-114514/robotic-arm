@@ -35,3 +35,18 @@ class CameraSelectionTest(unittest.TestCase):
         enumerate_devices.return_value = [other]
         with self.assertRaises(SystemExit):
             config.camera_index()
+
+    @patch("team.config.load_local", return_value={
+        "camera": {"usb_vid": 0x32E4, "usb_pid": 0x9422, "usb_path": "USB-PORT-B"}
+    })
+    @patch("cv2_enumerate_cameras.enumerate_cameras")
+    def test_usb_path_selects_one_of_two_identical_cameras(self, enumerate_devices, _):
+        other = SimpleNamespace(vid=0x32E4, pid=0x9422, path="usb-port-a", index=1)
+        target = SimpleNamespace(vid=0x32E4, pid=0x9422, path="usb-port-b", index=2)
+        enumerate_devices.return_value = [other, target]
+        self.assertEqual(config.camera_index(), 2)
+        target.index = 5
+        self.assertEqual(config.camera_index(), 5)
+        enumerate_devices.return_value = [other]
+        with self.assertRaises(SystemExit):
+            config.camera_index()

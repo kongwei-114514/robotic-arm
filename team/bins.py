@@ -32,10 +32,10 @@ def _square(x, y, deg, half, height):
                      for a, b in ((1, 1), (1, -1), (-1, -1), (-1, 1))])
 
 
-def _silhouette(model, pose, shape, scale):
+def _silhouette(model, pose, shape, scale, board_z=BOARD_H, rim_z=RIM_H):
     import cv2
 
-    pts = model.project(np.vstack([_square(*pose, HALF_FOOT, BOARD_H), _square(*pose, HALF_OUTER, RIM_H)]))
+    pts = model.project(np.vstack([_square(*pose, HALF_FOOT, board_z), _square(*pose, HALF_OUTER, rim_z)]))
     img = np.zeros((shape[0] // scale, shape[1] // scale), np.uint8)
     hull = cv2.convexHull(pts.astype(np.float32)).reshape(-1, 2)
     cv2.fillConvexPoly(img, np.rint(hull / scale * 16).astype(np.int32), 1, shift=4)
@@ -59,7 +59,7 @@ def _climb(score, pose, steps, stop):
     return best, value
 
 
-def _color_hull(frame, color):
+def _color_hull(frame, color, zone=(700, 395, 1305, 995)):
     """Filled convex outline of the biggest region of this colour off the wooden board, or None."""
     import cv2
 
@@ -69,7 +69,8 @@ def _color_hull(frame, color):
     if second:
         hue |= (h >= second[0]) & (h <= second[1])
     mask = (hue & (s > low_s) & (v > low_v)).astype(np.uint8)
-    mask[395:995, 700:1305] = 0  # stickers on the board have colours too
+    x0, y0, x1, y1 = zone
+    mask[y0:y1, x0:x1] = 0  # stickers on the board have colours too
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
     if n < 2 or stats[1:, cv2.CC_STAT_AREA].max() < 40000:
@@ -80,7 +81,7 @@ def _color_hull(frame, color):
     return out
 
 
-def _edge_score(frame, model, visible=0.2):
+def _edge_score(frame, model, visible=0.2, rim_z=RIM_H):
     """score(pose): how much of the projected rim (inner and outer line) lies on picture edges, 0..1."""
     import cv2
 
@@ -92,7 +93,7 @@ def _edge_score(frame, model, visible=0.2):
     def score(pose):
         total, count = 0.0, 0
         for half, weight in ((HALF_OPEN, 2.0), (HALF_OUTER, 1.0)):
-            c = _square(*pose, half, RIM_H)
+            c = _square(*pose, half, rim_z)
             side = np.linspace(0.12, 0.88, 24)[:, None]  # the corners are round
             line = np.vstack([c[i] + side * (c[(i + 1) % 4] - c[i]) for i in range(4)])
             px = np.rint(model.project(line)).astype(int)
@@ -104,22 +105,26 @@ def _edge_score(frame, model, visible=0.2):
     return score
 
 
-def find(frame, model, scale=4):
+def find(frame, model, scale=4, info=None):
     """Bins in the picture: {color: {"center", "deg", "slot", "fit"}} (arm mm; `fit` is the rim/edge agreement)."""
     import cv2
 
-    edges, out = _edge_score(frame, model), {}
+    info = info or {}
+    layout = info.get("bin_layout", {})
+    slots = layout.get("slots", SLOTS)
+    board_z, rim_z = layout.get("board_z_mm", BOARD_H), layout.get("rim_z_mm", RIM_H)
+    edges, out = _edge_score(frame, model, rim_z=rim_z), {}
     for color in HUES:
-        mask = _color_hull(frame, color)
+        mask = _color_hull(frame, color, info.get("zone_px", (700, 395, 1305, 995)))
         if mask is None:
             continue
         small = cv2.resize(mask, None, fx=1 / scale, fy=1 / scale, interpolation=cv2.INTER_AREA) > 0
 
         def overlap(pose):
-            img = _silhouette(model, pose, mask.shape, scale)
+            img = _silhouette(model, pose, mask.shape, scale, board_z, rim_z)
             return (img & small).sum() / max(1, (img | small).sum())
 
-        starts = sorted(((x, y, a) for x, y in SLOTS.values() for a in range(0, 90, 15)), key=overlap)[-6:]
+        starts = sorted(((x, y, a) for x, y in slots.values() for a in range(0, 90, 15)), key=overlap)[-6:]
         pose, value = max((_climb(overlap, p, (12, 12, 12), 0.2) for p in starts), key=lambda r: r[1])
         if value < 0.85:
             continue
@@ -127,31 +132,33 @@ def find(frame, model, scale=4):
         refined, fit = max((_climb(edges, p, (2, 2, 2), 0.2) for p in sorted(near, key=edges)[-5:]), key=lambda r: r[1])
         if fit > 0.35 and np.linalg.norm(np.subtract(refined, pose)[:2]) < 9:
             pose = refined
-        out[color] = _entry(pose, fit, color)
+        out[color] = _entry(pose, fit, color, slots)
     taken = [b["slot"] for b in out.values()]
-    gray = [(x + dx, y + dy, a) for s, (x, y) in SLOTS.items() if s not in taken
+    gray = [(x + dx, y + dy, a) for s, (x, y) in slots.items() if s not in taken
             for dx in range(-30, 31, 6) for dy in range(-30, 31, 6) for a in range(0, 90, 10)]
-    edges = _edge_score(frame, model, visible=0.6)
+    edges = _edge_score(frame, model, visible=0.6, rim_z=rim_z)
     tries = [_climb(edges, p, (3, 3, 5), 0.2) for p in sorted(gray, key=edges)[-12:]]
     pose, fit = max(tries, key=lambda r: r[1], default=(None, 0))
     if fit > 0.5:
-        out["gray"] = _entry(pose, fit, "gray")
+        out["gray"] = _entry(pose, fit, "gray", slots)
     return out
 
 
-def _entry(pose, fit, color):
+def _entry(pose, fit, color, slots=SLOTS):
     xy = np.array(pose[:2])
-    slot = min(SLOTS, key=lambda s: np.linalg.norm(xy - SLOTS[s]))
+    slot = min(slots, key=lambda s: np.linalg.norm(xy - slots[s]))
     return {"center": xy.round(1).tolist(), "deg": round(float(pose[2] % 90), 1), "slot": slot, "fit": round(float(fit), 2),
             "color": color}
 
 
-def draw(frame, found, model):
+def draw(frame, found, model, info=None):
     import cv2
 
+    layout = (info or {}).get("bin_layout", {})
     out = frame.copy()
     for b in found.values():
-        for half, height, color in ((HALF_OPEN, RIM_H, (0, 255, 255)), (HALF_FOOT, BOARD_H, (255, 0, 255))):
+        for half, height, color in ((HALF_OPEN, layout.get("rim_z_mm", RIM_H), (0, 255, 255)),
+                                    (HALF_FOOT, layout.get("board_z_mm", BOARD_H), (255, 0, 255))):
             px = np.rint(model.project(_square(*b["center"], b["deg"], half, height))).astype(np.int32)
             cv2.polylines(out, [px], True, color, 3)
     return out
@@ -203,7 +210,7 @@ def over_bin(bin_, held, low, tilt=6.0, shift=(0.0, 0.0)):
     return q
 
 
-def plan(bin_, held, low, start, end, tolerance):
+def plan(bin_, held, low, start, end, tolerance, layout=None):
     """A clear way over the bin: (joint angles, tilt, shift, poses in between).
 
     Upright if possible; far bins need a tilt, and at the edge of the reach the
@@ -221,19 +228,23 @@ def plan(bin_, held, low, start, end, tolerance):
                         turned = kinematics.ik_tip(*(center * radius / np.linalg.norm(center)), low + BLOCK + 5, 6.0)
                         turned[5] = q[5]
                         via = [turned]
-                    check_path(bin_, [*start, *via, q], held)
-                    check_path(bin_, [q, *via[::-1], end])
+                    check_path(bin_, [*start, *via, q], held, layout=layout)
+                    check_path(bin_, [q, *via[::-1], end], layout=layout)
                     return q, tilt, back, via
                 except RuntimeError as exc:
                     reason = str(exc)
     raise RuntimeError(f"no way to the {bin_.get('color', '')} bin at {bin_['center']}: {reason}")
 
 
-def check_path(bin_, poses, held=None, tool=76.24):
+def check_path(bin_, poses, held=None, tool=76.24, layout=None):
     """Raise unless every joint move between `poses` is clear of the rim, the camera and the joint limits.
 
     Outside the opening the lowest point must be 8 mm above the rim. Returns the smallest rim clearance (mm).
     """
+    layout = layout or {}
+    cameras = np.atleast_2d(layout.get("camera_centers", CAMERA))
+    rim_z = layout.get("rim_z_mm", RIM_H)
+    tip = np.asarray(layout.get("tool_center", [0., 0., tool]))
     margin = np.inf
     for a, b in zip(poses, poses[1:]):
         for s in np.linspace(0, 1, 61):
@@ -242,15 +253,15 @@ def check_path(bin_, poses, held=None, tool=76.24):
             if np.any(np.abs(q) > JOINT_MAX):
                 raise RuntimeError(f"joint limit at {q.round(1)}")
             led = T[:3, 3] - 71.41 * T[:3, 2]
-            if np.linalg.norm(led - CAMERA) < 70:
+            if np.min(np.linalg.norm(led - cameras, axis=1)) < 70:
                 raise RuntimeError(f"too close to the camera at {led.round(0)}")
-            pts = held.corners(q) if held else (T[:3, 3] + tool * T[:3, 2])[None] + np.array(
+            pts = held.corners(q) if held else (T[:3, 3] + T[:3, :3] @ tip)[None] + np.array(
                 [[12, 12, 0], [12, -12, 0], [-12, -12, 0], [-12, 12, 0]])
             p = np.abs(in_bin_frame(bin_, pts))
             inside = p.max() < HALF_OPEN - 3
             over = np.any(p.max(axis=1) < HALF_OUTER + 6) or np.all(p.min(axis=0) < HALF_OUTER)
             if over and not inside:
-                margin = min(margin, pts[:, 2].min() - RIM_H)
+                margin = min(margin, pts[:, 2].min() - rim_z)
                 if margin < 8:
                     raise RuntimeError(f"only {margin:.0f} mm above the rim at {q.round(1)}")
     return float(margin)

@@ -42,6 +42,17 @@ class MeasureTest(unittest.TestCase):
             self.assertEqual(detect.call_count, 3)
 
 
+class ToolCenterTest(unittest.TestCase):
+    def test_offset_cup_reaches_the_measured_block_center(self):
+        center = np.array([152.57, 4.97, 23.0])
+        cup = np.array([9.097, -0.901, 81.037])
+        angles = kinematics.ik_tool_tip(center, cup, tilt=-8.0)
+        self.assertIsNotNone(angles)
+        transform = kinematics.flange_transform(angles)
+        measured = transform[:3, 3] + transform[:3, :3] @ cup
+        np.testing.assert_allclose(measured, center, atol=0.25)
+
+
 class SafeMoveTest(unittest.TestCase):
     def arm(self, *readings):
         mc = Mock()

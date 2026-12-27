@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from . import blocks as blocks_mod
-from . import calibration, config
+from . import config
 from .recognize import face_image
 
 MODEL = "qwen3.7-plus"  # 2026-12-19 comparison (doc/model_flow_plan.md): 9 of 10 blocks right, ~41 s, thinking off
@@ -125,8 +125,9 @@ def numbered(frame, found, ids, model, info):
     """The photo with these blocks outlined and numbered."""
     import cv2
 
-    out, top = frame.copy(), calibration.surface_z(blocks_mod.CONTACT_Z, info["led_to_tip_mm"])
+    out = frame.copy()
     for n, b in zip(ids, found):
+        top = blocks_mod.top_z(info, b)
         face = np.rint(blocks_mod.top_face(model, *b["xy"], b["deg"], b["side"], top)).astype(np.int32)
         cv2.polylines(out, [face], True, (0, 255, 255), 3)
         at = (int(b["uv"][0]) - 14, int(b["uv"][1]) + 16)

@@ -12,11 +12,18 @@
 # DirectShow index change. Requires cv2-enumerate-cameras. Takes priority over index.
 # usb_vid = 0x32E4
 # usb_pid = 0x9422
+# For two identical cameras, set usb_path to the selected lens's DirectShow
+# device path. Keep that camera plugged into the same USB port.
+# usb_path = 'paste the path from cv2_enumerate_cameras here'
 
 # OpenCV index (CAP_DSHOW) of the overhead camera. Run check_env.py to find it:
 # it is an index whose frame shows the ArUco markers.
 # A selected lens is retried without switching to other cameras.
 # index = 2
+
+[bench]
+# Optional station profile for main.py and console.cmd. Paths are relative to the repository.
+# calibration = "runs/review/my_bench/calibration_sorting.json"
 
 [api-key]
 # Keys of the large-model services (main.py --vlm uses qwen: Alibaba Bailian / DashScope).

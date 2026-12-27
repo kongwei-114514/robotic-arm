@@ -9,6 +9,8 @@ Behaviour learned on this PC (see doc/lessons_learned.md):
   frames in a row (calibration, the pipeline), keep it open with `Camera`.
 """
 import datetime
+import threading
+import time
 
 from . import ROOT
 from .config import camera_index
@@ -82,6 +84,64 @@ def save(frame, name):
     return write_jpg(run_dir() / f"{name}.jpg", frame)
 
 
+class Recording:
+    """Capture continuously from the same camera used for recognition."""
+
+    def __init__(self, cap, path, first, fps=20.):
+        import cv2
+
+        self.cap, self.fps = cap, fps
+        self.writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, first.shape[1::-1])
+        if not self.writer.isOpened():
+            self.writer.release()
+            raise RuntimeError(f"无法创建录像 {path}")
+        self.condition = threading.Condition()
+        self.latest, self.sequence = first, 0
+        self.stopping = False
+        self.failure = None
+        self.thread = threading.Thread(target=self.capture, daemon=True)
+        self.thread.start()
+
+    def capture(self):
+        started = time.monotonic()
+        written = 0
+        try:
+            self.writer.write(self.latest)
+            written += 1
+            while not self.stopping:
+                ok, frame = self.cap.read()
+                if not ok or frame is None:
+                    raise RuntimeError("录像相机停止出图")
+                with self.condition:
+                    self.latest = frame
+                    self.sequence += 1
+                    self.condition.notify_all()
+                target = 1 + int((time.monotonic() - started) * self.fps)
+                while written < target:
+                    self.writer.write(frame)
+                    written += 1
+        except Exception as exc:
+            with self.condition:
+                self.failure = exc
+                self.condition.notify_all()
+        finally:
+            self.writer.release()
+
+    def frame(self, flush):
+        with self.condition:
+            target = self.sequence + flush + 1
+            fresh = self.condition.wait_for(lambda: self.sequence >= target or self.failure is not None, 3.)
+            if self.failure is not None:
+                raise RuntimeError("录像相机读取失败") from self.failure
+            if not fresh:
+                raise RuntimeError("录像相机取图超时")
+            return self.latest.copy()
+
+    def close(self):
+        self.stopping = True
+        self.thread.join()
+
+
 class Camera:
     """The overhead camera kept open, so a fresh frame takes ~0.3 s instead of 1-3 s.
 
@@ -94,13 +154,16 @@ class Camera:
 
     def __init__(self, index=None, warmup=30):
         self.index, self.warmup, self.cap = index, warmup, None
+        self._use_config = index is None
+        self.recording = None
 
     def open(self):
-        if self.index is None:
-            self.index = camera_index()
-        if self.index is None:  # a guess could open the laptop's own camera
-            raise SystemExit("no overhead camera chosen: set [camera] in config/local.toml")
         for _ in range(10):
+            if self._use_config:
+                # A USB reconnect can renumber both DirectShow cameras between attempts.
+                self.index = camera_index()
+            if self.index is None:
+                raise SystemExit("no overhead camera chosen: set [camera] in config/local.toml")
             cap = _open_capture(self.index)
             f = _read(cap, self.warmup) if cap else None
             if f is not None and f.mean() > 20:  # bench photos: 74-104, black: 0
@@ -113,6 +176,8 @@ class Camera:
 
     def frame(self, flush=6):
         """A fresh frame: read `flush` frames so none comes from the driver's buffer."""
+        if self.recording is not None:
+            return self.recording.frame(flush)
         f = _read(self.cap, flush + 1)
         if f is None:  # the driver dropped it: open it again, as at the start (up to 10 tries)
             print(f"  camera {self.index}: stopped giving frames, opening it again", flush=True)
@@ -122,7 +187,15 @@ class Camera:
             raise RuntimeError(f"camera {self.index} stopped giving frames")
         return f
 
+    def record(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        first = self.frame()
+        self.recording = Recording(self.cap, path, first)
+
     def close(self):
+        if self.recording is not None:
+            self.recording.close()
+            self.recording = None
         if self.cap is not None:
             self.cap.release()
             self.cap = None

@@ -6,7 +6,6 @@ angle; the four quarter turns are all scored and the best one counts.
 import numpy as np
 
 from . import blocks as blocks_mod
-from . import calibration
 
 MODEL = "ViT-B-16"
 REPO, FILE, REVISION = "laion/CLIP-ViT-B-16-laion2B-s34B-b88K", "open_clip_model.safetensors", "7288da5a0d6f0b51c4a2b27c624837a9236d0112"
@@ -26,7 +25,7 @@ def face_image(frame, block, model, info, size=224):
     """The top face seen straight from above, `size` px square."""
     import cv2
 
-    top_z = calibration.surface_z(blocks_mod.CONTACT_Z, info["led_to_tip_mm"])
+    top_z = blocks_mod.top_z(info, block)
     corners = blocks_mod.top_face(model, *block["xy"], block["deg"], 37.5, top_z)  # inside the worn edges
     middle = corners.mean(axis=0)
     order = np.argsort(np.arctan2(corners[:, 1] - middle[1], corners[:, 0] - middle[0]))  # clockwise in the picture
@@ -41,7 +40,7 @@ def cube_color(frame, block, others, model, info, changed=None):
     """(name, share) of the cube's own colour, from the sides that are visible beside the top face; ("", 0) if none is."""
     import cv2
 
-    top_z = calibration.surface_z(blocks_mod.CONTACT_Z, info["led_to_tip_mm"])
+    top_z = blocks_mod.top_z(info, block)
 
     def filled(poly):
         img = np.zeros(frame.shape[:2], np.uint8)
@@ -51,7 +50,7 @@ def cube_color(frame, block, others, model, info, changed=None):
     sides = filled(blocks_mod.cube_outline(model, *block["xy"], block["deg"], 39.0, top_z))
     sides[filled(blocks_mod.top_face(model, *block["xy"], block["deg"], 40.0, top_z)) > 0] = 0
     for o in others:  # a neighbour in front hides this side
-        sides[filled(blocks_mod.top_face(model, *o["xy"], o["deg"], 40.0, top_z)) > 0] = 0
+        sides[filled(blocks_mod.top_face(model, *o["xy"], o["deg"], 40.0, blocks_mod.top_z(info, o))) > 0] = 0
     if changed is not None:  # the fitted outline may reach a little onto the board
         sides[cv2.erode(changed, np.ones((5, 5), np.uint8)) == 0] = 0
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)[sides > 0].astype(int)
