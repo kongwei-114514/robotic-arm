@@ -3,8 +3,7 @@
 Behaviour learned on this PC (see doc/lessons_learned.md):
 - OpenCV/DirectShow camera indices are NOT stable: select the camera by its USB
   id in config/local.toml. The first pictures can be black; Camera opens it again.
-- cv2.imwrite / cv2.imread silently fail on paths with non-ASCII characters
-  (this repo lives under D:\\course\\媒体与认知\\...). Use write_jpg / imread_unicode.
+- Use write_jpg / imread_unicode for paths with non-ASCII characters.
 - Opening the camera and letting auto-exposure settle takes 1-3 s. For many
   frames in a row (calibration, the pipeline), keep it open with `Camera`.
 """
@@ -94,13 +93,15 @@ class Camera:
 
     def __init__(self, index=None, warmup=30):
         self.index, self.warmup, self.cap = index, warmup, None
+        self._use_config = index is None
 
     def open(self):
-        if self.index is None:
-            self.index = camera_index()
-        if self.index is None:  # a guess could open the laptop's own camera
-            raise SystemExit("no overhead camera chosen: set [camera] in config/local.toml")
         for _ in range(10):
+            if self._use_config:
+                # A USB reconnect can renumber both DirectShow cameras between attempts.
+                self.index = camera_index()
+            if self.index is None:
+                raise SystemExit("no overhead camera chosen: set [camera] in config/local.toml")
             cap = _open_capture(self.index)
             f = _read(cap, self.warmup) if cap else None
             if f is not None and f.mean() > 20:  # bench photos: 74-104, black: 0

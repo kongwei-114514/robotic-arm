@@ -4,15 +4,15 @@ The arm visits a grid above the Camera Zone with the tool pointing down. At each
 point it records get_coords() and finds the Atom LED in the image by switching
 the LED off and on (difference of the two frames).
 
-Current bench (arm and zone as on 2026-12-12); the arm drives to the hub pose first:
+Replay a measured grid for an unchanged setup with [bench].calibration configured:
   python scripts/led_calibrate.py --replay --zone-clear    # repeat the recorded 48-point grid, Camera Zone EMPTY (~5 min)
 
 New grid for another layout (starts and ends at home):
   python scripts/led_calibrate.py --test          # one point (220, 10, 200): is the LED found? cubes may stay
   python scripts/led_calibrate.py --zone-clear    # grid 4x4 x heights 200/165/130, Camera Zone EMPTY
 
-Output: data/calib/led_<time>.jsonl (commit it) and photos in runs/<date>/ledcal_<time>/.
-Next:   python scripts/fit_calibration.py          (keeps the tool lengths of the existing calibration)
+Output: local data/calib/led_<time>.jsonl and photos in runs/<date>/ledcal_<time>/.
+Next:   python scripts/fit_calibration.py FILE --led-to-tip D --led-to-flange L
 
 Safety: grid layers below z=175 need --zone-clear (nothing on the board under the grid).
 Do not touch the camera during a run: the board markers are compared at every
@@ -83,6 +83,8 @@ def recorded_points(path):
     for i, z in enumerate(sorted(layers, reverse=True)):
         pts = sorted(layers[z], key=snake)
         out += pts if i % 2 == 0 else pts[::-1]
+    if not out:
+        raise SystemExit(f"文件中没有可回放的网格点：{path}")
     return out
 
 
@@ -116,8 +118,16 @@ def leave_grid(mc, pts, speed):
 def replay(args):
     """--replay: repeat the whole recorded grid into a new data file."""
     model, info = calibration.load()
-    path = Path(args.replay or info["source"][0])
-    pts = recorded_points(path if path.is_absolute() else ROOT / path)
+    sources = info.get("source")
+    if args.replay:
+        path = Path(args.replay).resolve()
+    elif isinstance(sources, list) and len(sources) == 1 and isinstance(sources[0], str):
+        path = ROOT / sources[0]
+    else:
+        raise SystemExit("当前标定没有唯一的采样文件，请用 --replay FILE 指定已核对的网格。")
+    if not path.is_file():
+        raise SystemExit(f"找不到网格采样文件：{path}")
+    pts = recorded_points(path)
     if not args.zone_clear:
         raise SystemExit("the grid goes down to the cubes: EMPTY the Camera Zone, move the cables away, then add --zone-clear")
     speed = min(args.speed, 15)
@@ -125,7 +135,7 @@ def replay(args):
     shots = camera.run_dir() / f"ledcal_{stamp}"
     data_file = ROOT / "data" / "calib" / f"led_{stamp}.jsonl"
     data_file.parent.mkdir(parents=True, exist_ok=True)
-    print(f"{len(pts)} point(s) from {rel(ROOT / path)}, speed {speed}\ndata -> {rel(data_file)}")
+    print(f"{len(pts)} point(s) from {rel(path)}, speed {speed}\ndata -> {rel(data_file)}")
 
     mc, errors = robot.connect(args.port), []
     try:
@@ -136,7 +146,7 @@ def replay(args):
             out.write(json.dumps({
                 "type": "meta", "time": stamp, "camera": cam.index, "image_size": [ref.shape[1], ref.shape[0]],
                 "markers": reference, "rxyz": list(robot.DOWN), "speed": speed, "start_coords": robot.read(mc.get_coords),
-                "reference": rel(camera.write_jpg(shots / "reference.jpg", ref)), "replay_of": rel(ROOT / path)}) + "\n")
+                "reference": rel(camera.write_jpg(shots / "reference.jpg", ref)), "replay_of": rel(path)}) + "\n")
             for i, r in enumerate(pts, 1):
                 rec = visit(mc, cam, shots, i, r, reference, speed)
                 out.write(json.dumps(rec) + "\n")
@@ -157,17 +167,18 @@ def replay(args):
     if not errors:
         raise SystemExit("LED not found at any point")
     print(f"error of the CURRENT calibration at these points: mean {sum(errors) / len(errors):.2f} mm, max {max(errors):.2f} mm")
-    print(f"next: python scripts/fit_calibration.py {rel(data_file)}")
+    print(f"next: python scripts/fit_calibration.py {rel(data_file)} --led-to-tip D --led-to-flange L")
 
 
 def rel(p):
-    return str(Path(p).relative_to(ROOT)).replace("\\", "/")
+    path = Path(p)
+    return (path.relative_to(ROOT) if path.is_relative_to(ROOT) else path).as_posix()
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--replay", nargs="?", const="", default=None, metavar="FILE",
-                    help="repeat a recorded grid (default: the data file of config/calibration.json)")
+                    help="repeat a recorded grid from the configured workbench")
     ap.add_argument("--test", action="store_true", help="one point only, nothing written to data/calib")
     ap.add_argument("--test-pose", type=float, nargs=3, default=[220.0, 10.0, 200.0], metavar=("X", "Y", "Z"))
     ap.add_argument("--zone-clear", action="store_true", help="confirm the Camera Zone is empty (needed below z=175)")
@@ -253,7 +264,7 @@ def main():
                 mc._serial_port.close()
     print(f"done: LED found at {found} of {total} point(s)")
     if not args.test:
-        print(f"next: python scripts/fit_calibration.py {rel(data_file)} --led-to-tip D")
+        print(f"next: python scripts/fit_calibration.py {rel(data_file)} --led-to-tip D --led-to-flange L")
 
 
 if __name__ == "__main__":

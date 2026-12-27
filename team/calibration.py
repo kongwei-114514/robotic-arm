@@ -13,12 +13,13 @@ face to the suction tip along the tool axis (ruler). See surface_z().
 """
 import datetime
 import json
+from pathlib import Path
 
 import numpy as np
 
-from . import ROOT
+from . import ROOT, config
 
-CAL_FILE = ROOT / "config" / "calibration.json"
+CAL_FILE = ROOT / "config" / "calibration.json"  # Archived profile for explicit offline replays.
 KINDS = ("dlt", "pinhole_k1k2")
 
 
@@ -243,7 +244,8 @@ def surface_z(z_contact, led_to_tip):
 
 # ---------------------------------------------------------------- file
 
-def save(model, extra=None, path=CAL_FILE):
+def save(model, extra=None, *, path):
+    path = Path(path)
     data = {"saved": datetime.datetime.now().isoformat(timespec="seconds"), "model": model.to_dict()}
     data.update(extra or {})
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -251,9 +253,38 @@ def save(model, extra=None, path=CAL_FILE):
     return path
 
 
-def load(path=CAL_FILE):
-    """(CameraModel, whole dict). Raises SystemExit if there is no calibration yet."""
-    if not path.exists():
-        raise SystemExit(f"no calibration at {path}: run scripts/led_calibrate.py and scripts/fit_calibration.py first")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return CameraModel.from_dict(data["model"]), data
+def load(path=None):
+    """Load the explicitly selected profile, including for tools outside main.py."""
+    path = config.active_calibration() if path is None else Path(path)
+    if not path.is_file():
+        raise SystemExit(f"找不到标定文件 {path}，请检查路径或为当前工作台重新标定。")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        model = CameraModel.from_dict(data["model"])
+        if model.P.shape != (3, 4) or not np.isfinite(model.P).all() or np.linalg.matrix_rank(model.P) < 3:
+            raise ValueError("expected a finite 3x4 projection matrix")
+        tip, flange = data.get("led_to_tip_mm"), data.get("led_to_flange_mm")
+        if flange is not None and (not np.isfinite(flange) or flange < 0):
+            raise ValueError("invalid LED-to-flange distance")
+        if tip is not None and (not np.isfinite(tip) or tip <= (flange or 0)):
+            raise ValueError("invalid LED-to-tip distance")
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as exc:
+        raise SystemExit(f"无法读取标定文件 {path}，请检查标定结果。") from exc
+    return model, data
+
+
+def missing_motion_settings(info):
+    """An optical fit alone is enough to preview a scene, not to drive a different arm."""
+    fields = ["zone_px", "block_top_model_z_mm", "tool_center_in_flange_mm", "hub_angles"]
+    missing = [k for k in fields if info.get(k) is None]
+    heights = info.get("pick_heights_mm") or {}
+    keys = ["hover", "push_to", "place_to", "lowest"]
+    if heights.get("approach"):
+        keys.extend(["contact_max", "settle_seconds"])
+    missing.extend(f"pick_heights_mm.{k}" for k in keys if heights.get(k) is None)
+    if info.get("bins_calibrated", True):
+        layout = info.get("bin_layout") or {}
+        for k in ("slots", "board_z_mm", "rim_z_mm", "camera_centers", "drop_turn_deg"):
+            if layout.get(k) is None:
+                missing.append(f"bin_layout.{k}")
+    return missing

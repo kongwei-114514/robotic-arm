@@ -55,6 +55,22 @@ def ik_tip(x, y, z, tilt=0.0, yaw=-45.0):
     return np.array([a, b, c, -90 + tilt - c - b, 0.0, a + yaw]).round(2)
 
 
+def ik_tool_tip(xyz, tool_center, tilt=0.0, yaw=-45.0):
+    """Solve for the measured cup center in the flange frame."""
+    target = np.asarray(xyz, dtype=float)
+    offset = np.asarray(tool_center, dtype=float) - [0.0, 0.0, 76.24]
+    nominal_target = target
+    for _ in range(7):
+        angles = ik_tip(*nominal_target, tilt=tilt, yaw=yaw)
+        if angles is None:
+            return None
+        transform = flange_transform(angles)
+        if np.linalg.norm(transform[:3, 3] + transform[:3, :3] @ tool_center - target) < 0.25:
+            return angles
+        nominal_target = target - transform[:3, :3] @ offset
+    return None
+
+
 def led_position(coords, angles, distance):
     """LED center in the calibration frame whose Z equals flange Z when vertical."""
     if not np.isfinite(distance) or distance < 0:

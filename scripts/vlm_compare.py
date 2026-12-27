@@ -1,9 +1,8 @@
 """Ask vision-language models about a bench photo and compare their answers. No arm, no camera.
 
-  python scripts/vlm_compare.py --probe deepseek:deepseek-flash qwen:qwen3.7-plus
+  python scripts/vlm_compare.py --scene photo.jpg --probe deepseek:deepseek-flash qwen:qwen3.7-plus
       can each model see at all? (one block close-up, one sentence back)
-  python scripts/vlm_compare.py --scene runs/2026-12-19/task_224113/01/scene.jpg \
-      --empty runs/2026-12-17/ledcal_20261217_043519/reference.jpg \
+  python scripts/vlm_compare.py --scene photo.jpg --empty empty.jpg \
       deepseek:deepseek-flash qwen:qwen3.7-plus [--repeat 3] [--task labels|instructions] [--no-thinking]
   python scripts/vlm_compare.py --scene photo.jpg --centers "1027,455;815,595" qwen:qwen3.7-plus
       number the blocks at these pixels instead of finding them (e.g. more than 8 touching blocks)
@@ -115,9 +114,10 @@ def numbered(frame, found, model, info):
     import cv2
     import numpy as np
 
-    out, top = frame.copy(), calibration.surface_z(blocks.CONTACT_Z, info["led_to_tip_mm"])
+    out = frame.copy()
     for i, b in enumerate(found, 1):
         if "xy" in b:
+            top = blocks.top_z(info, b)
             face = np.rint(blocks.top_face(model, *b["xy"], b["deg"], b["side"], top)).astype(np.int32)
             cv2.polylines(out, [face], True, (0, 255, 255), 3)
         at = (int(b["uv"][0]) - 14, int(b["uv"][1]) + 16)
@@ -178,8 +178,9 @@ def probe(specs, crop):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("models", nargs="+", help="provider:model-id")
-    ap.add_argument("--scene", type=Path, default=ROOT / "runs/2026-12-19/task_224113/01/scene.jpg")
-    ap.add_argument("--empty", type=Path, default=ROOT / "runs/2026-12-17/ledcal_20261217_043519/reference.jpg")
+    ap.add_argument("--scene", type=Path, required=True)
+    ap.add_argument("--calibration", type=Path, help="override [bench].calibration for this photo")
+    ap.add_argument("--empty", type=Path, help="override the empty-board photo for this run")
     ap.add_argument("--centers", help='"u,v;u,v;..." pixel centers of the blocks, instead of finding them')
     ap.add_argument("--task", choices=("labels", "instructions"), default="labels")
     ap.add_argument("--probe", action="store_true", help="only check that each model can see")
@@ -190,13 +191,17 @@ def main():
     args = ap.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # show each answer as it comes, also when the output is piped
 
-    model, info = calibration.load()
+    profile = config.active_calibration(args.calibration)
+    model, info = calibration.load(profile)
     frame = camera.imread_unicode(args.scene)
     if args.centers:
         found = [{"uv": [float(v) for v in p.split(",")]} for p in args.centers.split(";")]
         crops = [square_crop(frame, b["uv"]) for b in found]
     else:
-        found = blocks.find_blocks(frame, camera.imread_unicode(args.empty), model, info)
+        empty = config.reference_photo(profile, info, args.empty)
+        if not empty.is_file():
+            ap.error(f"缺少空台面照片 {empty}，请用 --empty 指定照片。")
+        found = blocks.find_blocks(frame, camera.imread_unicode(empty), model, info)
         crops = [face_image(frame, b, model, info) for b in found]
     if not found:
         raise SystemExit("no blocks found: pass --centers")
@@ -208,7 +213,7 @@ def main():
     camera.write_jpg(out / "numbered.jpg", picture)
     for i, c in enumerate(crops, 1):
         camera.write_jpg(out / f"crop_{i}.jpg", c)
-    local_bins = {b["slot"]: color for color, b in bins.find(frame, model).items()}
+    local_bins = {b["slot"]: color for color, b in bins.find(frame, model, info=info).items()}
     print(f"scene {args.scene}: {len(found)} blocks, local bins {local_bins} -> {out.relative_to(ROOT)}")
     if args.dry:
         return

@@ -17,7 +17,7 @@
 
 **为什么不再"在画面上画锚点、人掰过去"：** 网格锚点只画在画面上，实物上没有任何标记；人把吸嘴掰过去时，机械臂又正好挡住画面里的锚点，人和程序都对不准。实物上能看到的只有两个定位码。
 
-所有读数都存进文件并提交（`data/calib/`、`data/teach/`），最后**从数据拟合模型**（相机模型、高度、下沉），而不是把每个姿态写死在代码里。
+LED 采样保存在本机 `data/calib/`，示教记录在 `data/teach/`。同一工作台的采样用于拟合相机模型。
 
 ---
 
@@ -25,7 +25,7 @@
 
 1. **检查吸附头。** 上次被戳歪了，要扶正或更换。后面所有高度数据都依赖它，换吸头之后高度要重新示教。
 2. **理线** ✅（2026-12-02 晚）：线缆和吸管已不在画面里，两个定位码都能检测到：ID 2 在左上，像素约 (802, 472)；ID 1 在右下，像素约 (1207, 916)。
-3. **量 D**：用尺子沿末端轴线量 **LED 点阵表面到吸嘴尖（吸盘下沿）的距离**，精确到 1mm 即可。D 差 1mm，平面定位只差约 0.3mm。
+3. **量工具尺寸**。沿工具轴线测量 LED 点阵表面到吸嘴尖的距离 D、到法兰参考面的距离 L，单位均为毫米。
 4. **安全规则：**
    - 放松舵机前必须有人扶住机械臂。`release` 命令必须带 `--holding` 才会执行。
    - 不允许在没有示教高度的地方往下探。
@@ -47,21 +47,23 @@
 
 ### 2.2 步骤
 
-```powershell
-# 当前工作台（布局和 2026-12-12 一致）：机械臂自己先去中转点，再重跑记录过的 48 点
-D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --replay --zone-clear  # 完整 48 点，约 5 分钟（清空 Camera Zone，挪开线缆）
-D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py                      # 拟合，沿用已有的工具尺寸
+先核对新机械臂的工作范围、相机支架和线缆位置。前两条命令会移动机械臂，现场要有人看护，先确认单点和网格路径都畅通。
 
-# 换了布局、需要新网格时：
-# 1) 单点测试：机械臂到 (220, 10, 200)，看能不能找到 LED（方块不用挪）
-D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --test
-# 2) 清空 Camera Zone，跑完整网格：4×4 × 3 个高度（200 / 165 / 130），约 5 分钟
-D:\miniconda3\envs\media-cog\python.exe scripts/led_calibrate.py --zone-clear
-# 3) 拟合，写入 config/calibration.json（D 是第 1 节量的距离，单位 mm）
-D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py --led-to-tip D
+```powershell
+# 先做单点测试，确认能识别 LED
+python scripts/led_calibrate.py --test
+
+# 清空网格覆盖区域，确认线缆已移开后再采样
+python scripts/led_calibrate.py --zone-clear
 ```
 
-原始数据存到 `data/calib/led_<时间>.jsonl`（提交），每个点的照片存到 `runs/<日期>/ledcal_<时间>/`（不提交）。
+采样结束会打印本次的 `data/calib/led_<时间>.jsonl` 路径。用它替换下方的 FILE，将 D 和 L 换成本次实测值。拟合过程不连接机械臂。
+
+```powershell
+python scripts/fit_calibration.py FILE --led-to-tip D --led-to-flange L --out config/benches/bench-a.json
+```
+
+省略 `--out` 时，结果写到 `config/benches/<采样文件名>.json`。同名文件已存在时要另选新文件。采样、标定文件和 `runs/` 下的照片留在本机。
 
 ### 2.3 验收标准
 
@@ -71,13 +73,25 @@ D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py --led-to-tip 
 
 ### 2.4 什么时候重跑
 
-**原则：不重新标定，也不检查标定误差。** 2026-12-19 实测：沿用 12-17 的标定、相机可能有偏移，照样一次抓起方块并投进桶里（吸嘴偏离方块中心 5.1 mm，抓取容差约 9.5 mm，见 `team/picker.py` 的 `AIM_TOLERANCE`）。不用标定检查也能准确抓取，所以去掉了按误差（1 mm 等阈值）判断要不要重标的逻辑，`led_calibrate.py --check` 也删了。
+- 更换机械臂、移动底座或改变相机位置、镜头或分辨率后，重新采样并拟合。换臂时重新核对吸嘴位置、高度、桶位和中转姿态。
+- 只更换吸头时，重新测量工具尺寸和吸嘴偏移，重新示教接触高度。若 LED 与法兰的相对位置也变了，重新拟合。
+- 板面或光照改变后重拍空台面，检查识别区域。只有确认原网格的关节路径仍适用时才用 `--replay`。
 
-- 标定结果 `config/calibration.json` 每次运行照常使用，只是不再检查、不再重标。
-- 程序不比较定位码的位置：木板转个方向，定位码就会移动几百像素，而标定其实没变（2026-12-17 就是这样误报的）。
-- 只有摄像头或木板被明显挪动、抓取开始大面积落空时，才由人决定手动重跑网格（2.2 节）。
-- 不按定位码自动修正标定：定位码贴在木板上，分不清动的是摄像头还是木板。
-- 换了吸头：只要重新量 D、重新示教高度，网格不用重跑。
+### 2.5 切换到新工作台
+
+把 `config/local.toml` 的 `[bench]` 段中的 `calibration` 改为新文件。清空方块区执行 `python main.py --save-empty`，放回方块后执行 `python main.py --look` 检查定位。
+
+拟合脚本写入相机模型和工具尺寸。正式抓取前，把本次测量和示教得到的下列参数补入同一份 JSON。主程序会列出缺失项，并在连接硬件前退出。
+
+| 需要核对的内容 | 标定文件中的字段 |
+|---|---|
+| 板面像素范围、方块顶面在相机模型中的高度 | `zone_px`、`block_top_model_z_mm` |
+| 法兰坐标系下的吸嘴位置、六个关节的中转角度 | `tool_center_in_flange_mm`、`hub_angles` |
+| 悬停、下压、放置高度和下降下限 | `pick_heights_mm` 中的 `hover`、`push_to`、`place_to`、`lowest` |
+| 使用分段下降时的高度序列、接触高度上限和等待时间 | `pick_heights_mm` 中的 `approach`、`contact_max`、`settle_seconds` |
+| 桶位、板面和桶沿高度、相机位置、各桶投放角度修正 | `bin_layout` 中的 `slots`、`board_z_mm`、`rim_z_mm`、`camera_centers`、`drop_turn_deg` |
+
+只做台面放置时可将 `bins_calibrated` 设为 `false`，此时程序关闭投桶功能。
 
 ---
 
@@ -87,11 +101,11 @@ D:\miniconda3\envs\media-cog\python.exe scripts/fit_calibration.py --led-to-tip 
 
 ```powershell
 # 1) 人扶住机械臂，然后放松舵机
-D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py release --holding
+python scripts/arm_cli.py release --holding
 # 2) 人把吸嘴掰到位，然后记录（--snap 同时拍一张照）
-D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py record cube_apple_top --note "刚好接触" --snap
+python scripts/arm_cli.py record cube_apple_top --note "刚好接触" --snap
 # 3) 全部做完后锁住舵机
-D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py lock
+python scripts/arm_cli.py lock
 ```
 
 `data/teach/records.jsonl` 每一行是一条记录：
@@ -180,7 +194,7 @@ D:\miniconda3\envs\media-cog\python.exe scripts/arm_cli.py lock
      - 回差：学习轮是"偏低后往上修"学到的补偿，平滑模式从上往下进桶时反而冲高 3–10mm；松手点的补偿要按平滑模式的到达方向再学一次（程序已自动更新）。
    - **当前使用的路线：红桶 `bin_A`、蓝桶 `bin_C6`、Bin D `bin_D`、绿桶 `bin_L2`**（都在 `data/teach/routes.json`）。
 4. [ ] **LED 单点测试**：`led_calibrate.py --test`，看 LED 能不能找到。
-5. [ ] **LED 自动标定**：清空 Camera Zone → `led_calibrate.py --zone-clear` → `fit_calibration.py --led-to-tip D`，看误差。
-6. [ ] **量 D；示教高度**：底板 2–3 处，方块顶面 2–3 处（第 3.2 节）。
+5. [ ] **LED 自动标定**。测量 D 和 L，完成第 2.2 节的采样和拟合，核对误差并选择新标定文件。
+6. [ ] **示教高度**。底板 2–3 处，方块顶面 2–3 处（第 3.2 节）。
 7. [ ] **验证**：方块放回黄色区域 → `snap` → 取顶面中心的像素 → `arm_cli.py hover-pixel U V --contact-z <顶面示教 z> --above 30` → 人看吸嘴是否在顶面中心正上方。
 8. [ ] **第一次抓取**：苹果方块 → Bin D，按第 4 节流程，先开泵再下降。
